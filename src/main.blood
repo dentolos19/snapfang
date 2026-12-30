@@ -191,7 +191,7 @@ fn crop_shot(mut s: State, area: ui.Rect) needs { ui.WindowHost } {
 }
 
 fn export(mut s: State, is_copy: bool)
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.desktop.Host }
+    needs { TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost }
 {
     let .Some(shot) = s.shot() else { return }
     if shot.clip is .Some(_) { return }
@@ -207,7 +207,6 @@ fn export(mut s: State, is_copy: bool)
         Failed { message } => message,
         std.sys.IoError { path, kind, .. } => "Could not write the file: $kind $path",
         image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => "The picture could not be encoded.",
-        e => "The system refused: $e",
     }
 }
 
@@ -229,7 +228,7 @@ fn upload_pictures(mut window: ui.Window, mut s: State) needs { ui.WindowHost } 
 }
 
 fn run(start: Request)
-    needs { TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WaylandHost, ui.WindowHost, ui.desktop.Host }
+    needs { TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WaylandHost, ui.WindowHost }
 {
     let s = State { is_visible: start is .Show }
     if !s.is_visible { s.request = .Some(start) }
@@ -305,7 +304,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
         }
         start = .Capture(mode)
     }
-    provide { TraySys, ui.WindowHost, ui.WaylandHost, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+    provide { TraySys, ui.WindowHost, ui.WaylandHost } {
         if !hand_over(start) { run(start) }
     }
 }

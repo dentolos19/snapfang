@@ -16,6 +16,8 @@ void snapfang_tray_set(const uint8_t *menu, size_t menu_len, const uint8_t *titl
 int32_t snapfang_tray_poll(void);
 // The number FFmpeg gives the display at a point on Windows, or -1.
 int32_t snapfang_output_at(int32_t x, int32_t y);
+// Puts a PNG on the clipboard of macOS or Windows. Returns 0 when that fails.
+int32_t snapfang_copy_png(const uint8_t *png, size_t png_len);
 
 #define TRAY_ICON_SIZE 32
 

@@ -3,6 +3,7 @@
 #include <shellapi.h>
 #include <dxgi.h>
 #include <stdlib.h>
+#include <string.h>
 #include <wchar.h>
 #include "tray.h"
 
@@ -144,4 +145,24 @@ int32_t snapfang_output_at(int32_t x, int32_t y) {
     }
     IDXGIFactory1_Release(factory);
     return found;
+}
+
+int32_t snapfang_copy_png(const uint8_t *png, size_t png_len) {
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, png_len);
+    void *copy = memory ? GlobalLock(memory) : NULL;
+    // Windows only takes data from a clipboard that belongs to a window.
+    HWND owner = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+    bool is_copied = false;
+    if (copy) {
+        memcpy(copy, png, png_len);
+        GlobalUnlock(memory);
+        if (owner && OpenClipboard(owner)) {
+            is_copied = EmptyClipboard() && SetClipboardData(RegisterClipboardFormatW(L"PNG"), memory);
+            CloseClipboard();
+        }
+    }
+    // The clipboard owns the memory once it has it.
+    if (memory && !is_copied) GlobalFree(memory);
+    if (owner) DestroyWindow(owner);
+    return is_copied;
 }

@@ -3,11 +3,11 @@ namespace snapfang
 
 /// Copies `png` to the clipboard.
 pub fn copy_png(png: Vec<u8>)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.desktop.Host }
-    fails { Failed, std.sys.IoError, ui.desktop.Error }
+    needs { TraySys, std.sys.Env, std.sys.Fs, std.sys.Process }
+    fails { Failed, std.sys.IoError }
 {
     if !(std.os.target() is .Linux) {
-        ui.desktop.clipboard_write_png(png.view_of())?
+        if TraySys.copy_png(png.view_of()) == 0 { fail Failed { message: "The screenshot could not be copied." } }
         return
     }
     let dir = std.r#test.TempDir.with_prefix("snapfang")?

@@ -120,3 +120,11 @@ int32_t snapfang_output_at(int32_t x, int32_t y) {
     (void)x, (void)y;
     return -1;
 }
+
+int32_t snapfang_copy_png(const uint8_t *png, size_t png_len) {
+    @autoreleasepool {
+        NSPasteboard *board = NSPasteboard.generalPasteboard;
+        [board clearContents];
+        return [board setData:[NSData dataWithBytes:png length:png_len] forType:NSPasteboardTypePNG];
+    }
+}
