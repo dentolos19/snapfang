@@ -15,6 +15,7 @@ People who explain things with pictures and short videos, and who switch between
 - **Out of the Way**: A screenshot is copied right away. A small pop-up leads to the editor for a few seconds, and nothing else opens.
 - **Full Quality**: Screenshots keep every pixel of the display. Videos keep its resolution, at up to 60 frames per second.
 - **Annotation**: Arrow, box, pen, text, redact, and crop in six colors. A mark can be selected again to move, recolor, or delete it.
+- **Playback**: A recording plays in the window, between the two ends of its trim.
 - **Trimming**: The start and end of a recording can be cut off. The original stays.
 - **Filmstrip**: The last eight screenshots and recordings stay open until the app quits.
 - **Deleting**: What is in the filmstrip can be deleted together with its file, which goes to the Trash.

@@ -15,6 +15,7 @@ It is written in [Blood](https://github.com/anomalyco/blood) and uses the captur
 - **Tray Icon**: Starts every action and stops a recording from the menu bar or system tray. Closing the window keeps Snapfang there.
 - **Recording Controls**: A small floating window with the time and a Stop button that does not show up in the video.
 - **Annotation**: Arrows, boxes, pen, text, solid redaction, and crop, with undo. Select a mark again to move, recolor, or delete it.
+- **Playback**: Plays a recording right in the window, and only the part you keep.
 - **Trimming**: Cuts the start and end off a recording and keeps the original.
 - **Filmstrip**: Keeps the last eight screenshots and recordings open, so you can go back to one.
 - **Deleting**: Takes a screenshot or recording out of the app and moves its file to the Trash or Recycle Bin.
@@ -48,7 +49,7 @@ In the window, press `S`, `A`, `B`, `P`, `T`, `R`, or `C` for Select, Arrow, Box
 ## Tech Stack
 
 - [Blood](https://github.com/anomalyco/blood) 0.0.26 for the app, its interface, and its tests.
-- [FFmpeg](https://ffmpeg.org) for recording on Windows and on Linux with X11, and for trimming on both.
+- [FFmpeg](https://ffmpeg.org) for recording on Windows and on Linux with X11, and for playing and trimming on both.
 
 ## Getting Started
 
@@ -57,10 +58,10 @@ In the window, press `S`, `A`, `B`, `P`, `T`, `R`, or `C` for Select, Arrow, Box
 - [Blood](https://github.com/anomalyco/blood) and a C compiler, and on Windows exactly Blood 0.0.26
 - [just](https://just.systems)
 - **macOS**: Screen Recording permission for the app or terminal that starts Snapfang
-- **Windows**: FFmpeg 6 or newer, for recording and trimming, and [Git](https://git-scm.com) with its `sh` on `PATH`, for `just`
+- **Windows**: FFmpeg 6 or newer, for recording, playing, and trimming, and [Git](https://git-scm.com) with its `sh` on `PATH`, for `just`
 - **Linux, Screenshots**: `spectacle`, `gnome-screenshot`, `grim`, or `maim`
 - **Linux, Recording**: `gpu-screen-recorder`, `wf-recorder` (Wayland), or `ffmpeg` (X11)
-- **Linux, Trimming**: `ffmpeg`
+- **Linux, Playing and Trimming**: `ffmpeg`
 - **Linux, Clipboard**: `wl-clipboard` (Wayland) or `xclip` (X11)
 - **Linux, Deleting Files**: `gio`, which most desktops have
 - **Linux, Tray**: On GNOME, the AppIndicator extension

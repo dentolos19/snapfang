@@ -163,6 +163,16 @@ function Test-Video([string]$name, [int]$before, [int]$width, [int]$height, [Sys
     Start-Sleep -Seconds 1
     Save-Screen "$name-window"
     if (-not $isSaved) { return }
+    # Play is the first button of the dock, which floats in the middle beside the filmstrip.
+    $window = [Test.Native+Rect]::new()
+    [void][Test.Native]::GetWindowRect([Test.Native]::FindWindowW([NullString]::Value, 'Snapfang'), [ref]$window)
+    Move-Pointer (($window.Left + $window.Right) / 2 - 190) ($window.Bottom - 46)
+    Set-Button $true
+    Set-Button $false
+    Check "$name plays in the window" (Wait-Until { Get-Process ffmpeg -ErrorAction Ignore } 5)
+    Start-Sleep -Milliseconds 500
+    Save-Screen "$name-playing"
+    Check "$name stops at its end" (Wait-Until { -not (Get-Process ffmpeg -ErrorAction Ignore) })
     $path = (Get-Saved 'mp4')[-1].FullName
     $about = (ffprobe -v error -select_streams v -show_entries 'stream=codec_name,width,height,avg_frame_rate:format=duration' -of json $path) | ConvertFrom-Json
     $video, $seconds = $about.streams[0], [double]$about.format.duration

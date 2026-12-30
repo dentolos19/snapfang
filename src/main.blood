@@ -205,9 +205,38 @@ fn show_frame(mut s: State) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     }
 }
 
-fn play_shot(mut s: State) needs { std.sys.Fs, std.sys.Process } {
+/// Plays the open recording until it ends or the user does anything else. Returns whether the app goes on.
+fn play_shot(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State) -> bool
+    needs { TraySys, std.sys.Clock, std.sys.Fs, std.sys.Process, ui.WindowHost }
+{
+    let .Some(clip) = s.clip() else { return true }
+    let (w, h) = (s.shots[s.current].image.w, s.shots[s.current].image.h)
+    // At its end it starts again.
+    let from = if s.playhead is .Some(at) && at < clip.end - 0.1 { at } else { clip.start }
+    let is_open = true
+    s.playhead = .Some(from)
+    s.is_frame_stale = false
+    s.is_playing = true
+    scene.invalidate()
+    try {
+        play(clip, from, w, h) { at, pixels =>
+            if !pixels.is_empty() { s.picture = window.replace_image(s.picture, pixels, w.to_u64(), h.to_u64()) }
+            if !pixels.is_empty() || s.playhead != .Some(at) { s.playhead = .Some(at); scene.invalidate() }
+            is_open = step(mut window, mut scene, mut s)
+            is_open && s.is_playing && s.is_visible && s.request is .None
+        }?
+        if s.is_playing && s.is_visible && s.request is .None { s.playhead = .Some(clip.end) }
+    } catch {
+        Failed { message } => s.notice = message,
+        std.sys.IoError { path, kind, .. } => s.notice = "The video could not be played: $kind $path",
+    }
+    s.is_playing = false
+    is_open
+}
+
+fn open_shot_outside(mut s: State) needs { std.sys.Fs, std.sys.Process } {
     let .Some(clip) = s.clip() else { return }
-    try { play(clip.path)? } catch {
+    try { open_outside(clip.path)? } catch {
         Failed { message } => s.notice = message,
         std.sys.IoError { path, kind, .. } => s.notice = "The video could not be opened: $kind $path",
     }
@@ -397,7 +426,8 @@ fn run(start: Option<Request>)
             .Copy => { let _ = export(mut s, true) }
             .Save => { let _ = export(mut s, false) }
             .Delete => delete_shot(mut s)
-            .Play => play_shot(mut s)
+            .Play => if !play_shot(mut window, mut scene, mut s) { return }
+            .OpenOutside => open_shot_outside(mut s)
             .Trim => if !trim_shot(mut window, mut scene, mut s) { return }
             .Show => show(mut window, mut s)
             .Quit => return

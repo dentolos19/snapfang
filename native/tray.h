@@ -26,6 +26,12 @@ void snapfang_open_terminal(void);
 // macOS only stops answering its own. Windows has to be asked for each press: every line of `keys` is the code to poll,
 // the key, and the modifiers, which are Ctrl 1, Shift 2, Alt 4, and Win 8.
 void snapfang_take_keys(const uint8_t *keys, size_t keys_len);
+// Plays a video of macOS from one second to another, without showing it. The other systems use FFmpeg.
+void snapfang_video_open(const uint8_t *path, size_t path_len, double from, double to, int32_t w, int32_t h);
+// Writes how far the video is to `at`, and the frame of that moment to `rgba` when there is a new one.
+// Returns 1 for a new frame, 0 for none, -1 at the end, and -2 when the video cannot be played.
+int32_t snapfang_video_frame(uint8_t *rgba, size_t rgba_len, double *at);
+void snapfang_video_close(void);
 
 #define TRAY_ICON_SIZE 32
 

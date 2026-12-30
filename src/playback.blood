@@ -1,0 +1,76 @@
+/// Plays recordings inside the window. macOS decodes them itself, and FFmpeg does it on the other systems.
+namespace snapfang
+
+/// How many frames FFmpeg sends for each second. The saved video keeps all of its own.
+const PLAY_RATE: u64 = 30
+
+/// How long the window may wait for FFmpeg before it is drawn again.
+const READ_MS: u64 = 8
+
+/// The command that writes the pixels of what the trim keeps after `from`, one frame after the other.
+fn play_command(clip: Clip, from: f32, w: u32, h: u32) -> Vec<str> {
+    [
+        "ffmpeg", "-loglevel", "quiet", "-ss", decimal(from), "-i", clip.path.clone(), "-t", decimal(clip.end - from),
+        "-vf", "fps=$PLAY_RATE,scale=$w:$h", "-f", "rawvideo", "-pix_fmt", "rgba", "-",
+    ]
+}
+
+/// Plays `clip` from `from` to the end of what the trim keeps, in frames of `w` by `h`.
+/// `turn` gets the time and the pixels of a new frame, or none. It runs the window once and returns whether to go on.
+fn play(clip: Clip, from: f32, w: u32, h: u32, turn: |f32, [u8]| -> bool)
+    needs { TraySys, std.sys.Clock, std.sys.Fs, std.sys.Process }
+    fails { Failed, std.sys.IoError }
+{
+    check_exists(clip.path)?
+    if std.os.target() is .MacOs { play_mac(clip, from, w, h, turn)? } else { play_ffmpeg(play_command(clip, from, w, h), from, w.to_u64() * h.to_u64() * 4, turn)? }
+}
+
+fn play_mac(clip: Clip, from: f32, w: u32, h: u32, turn: |f32, [u8]| -> bool) needs { TraySys } fails { Failed } {
+    let size = w.to_u64() * h.to_u64() * 4
+    let pixels: Vec<u8> = Vec.filled(size, 0u8)
+    let at = from.to_f64()
+    TraySys.video_open(clip.path, at, clip.end.to_f64(), w.to_i32(), h.to_i32())
+    defer TraySys.video_close()
+    loop {
+        let state = { let into = pixels.slice_mut(0, size); TraySys.video_frame(mut into, mut at) }
+        if state == -2 { fail Failed { message: "The video could not be played." } }
+        let count: u64 = if state == 1 { size } else { 0 }
+        if state == -1 || !turn(at.to_f32(), pixels.view_of()[..count]) { return }
+    }
+}
+
+/// Plays the frames of `size` bytes that `command` writes.
+fn play_ffmpeg(command: Vec<str>, from: f32, size: u64, turn: |f32, [u8]| -> bool)
+    needs { std.sys.Clock, std.sys.Process }
+    fails { Failed, std.sys.IoError }
+{
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: false }
+    let child = std.sys.spawn_io(std.sys.argv_command(command), options)?
+    defer child.abort()
+    let bytes = std.bytes.Bytes.with_capacity(size + 65536)
+    let clock = std.time.Timer.start()
+    let (count, start, is_over, at) = (0u64, 0u64, false, from)
+    loop {
+        let reading = std.time.Timer.start()
+        while !is_over && bytes.len() < size && reading.elapsed_ms() < READ_MS {
+            is_over = try { child.read_stdout_within(mut bytes, READ_MS * 1000000)? == 0 } catch {
+                std.sys.IoError { kind, .. } => !(kind is .TimedOut)
+            }
+        }
+        let (now, due) = (clock.elapsed_ms(), start + count * 1000 / PLAY_RATE)
+        if bytes.len() < size {
+            if is_over && count == 0 { fail Failed { message: "The video could not be played." } }
+            if is_over || !turn(at, []) { return }
+        } else if count > 0 && now < due {
+            if !turn(at, []) { return }
+        } else {
+            // A slow computer plays slower instead of skipping.
+            if count == 0 || now > due + 200 { start += now - due }
+            at = from + count.to_f32() / PLAY_RATE.to_f32()
+            count += 1
+            let goes_on = turn(at, bytes.view_range(0, size))
+            bytes.consume(size)
+            if !goes_on { return }
+        }
+    }
+}

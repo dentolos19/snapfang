@@ -1,6 +1,6 @@
 # 0005. Trimming With System Tools
 
-- Status: Accepted
+- Status: Accepted, with the system's own player superseded by 0014
 - Date: 2026-12-30
 
 ## Context

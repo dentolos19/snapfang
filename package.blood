@@ -11,7 +11,7 @@ Package {
         macos: Link {
             c_sources: ["native/tray_mac.m"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
-            frameworks: ["AppKit", "Foundation"]
+            frameworks: ["AppKit", "AVFoundation", "CoreMedia", "CoreVideo", "Foundation", "QuartzCore"]
         }
         linux: Link {
             c_sources: ["native/tray_linux.c"]

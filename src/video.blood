@@ -147,7 +147,7 @@ fn check_exists(path: str) needs { std.sys.Fs } fails { Failed, std.sys.IoError 
 }
 
 /// Opens the video in the app that the system uses for videos.
-fn play(path: str) needs { std.sys.Fs, std.sys.Process } fails { Failed, std.sys.IoError } {
+fn open_outside(path: str) needs { std.sys.Fs, std.sys.Process } fails { Failed, std.sys.IoError } {
     check_exists(path)?
     let program = match std.os.target() { .MacOs => "/usr/bin/open", .Windows => "explorer.exe", _ => "xdg-open" }
     let _ = std.sys.Process.run_status(std.sys.argv_command([program, path.clone()]))?

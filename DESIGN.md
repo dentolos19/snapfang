@@ -9,7 +9,7 @@ A camera viewfinder in a dark room. The screenshot is the only bright thing in t
 - **Settings**: A panel that takes the place of the screenshot, with a switch for each choice and the keys of each action. Settings, Done, or Escape closes it, and so does opening a screenshot.
 - **Launcher**: Fills the stage when there is no screenshot, with one cell for each action, what it does, and its key.
 - **Filmstrip**: The last eight screenshots and recordings on the left, newest first. Recordings have a play sign. It appears with the second one, and a click opens one again.
-- **Dock**: Annotation tools and colors, floating below the screenshot. The first letter of a tool picks it, and in narrow windows the tools show only their icons. For a recording it holds Play, the two handles of the trim, and Trim.
+- **Dock**: Annotation tools and colors, floating below the screenshot. The first letter of a tool picks it, and in narrow windows the tools show only their icons. For a recording it holds Play or Pause, the two handles of the trim with a white dot where the video is, and Trim.
 
 macOS draws its window buttons over the bar, so the bar is 52 points high and its content starts to the right of them there. On the other systems the window keeps its own title bar above the bar.
 
@@ -47,6 +47,7 @@ A small card in the bottom right corner with the capture, what happened to it, a
 - While recording, Record becomes a red Stop button with the elapsed time, and the other buttons are off.
 - Select takes the mark under the pointer, puts corner brackets around it, and moves it with a drag. A color recolors it, and Delete removes it.
 - The picture of a recording follows the handle that moved last. The arrow keys move that handle by a tenth of a second.
+- A recording plays where its picture is, from one handle to the other. Whatever the user does pauses it, and Play goes on from there. Moving a handle starts over.
 - A trim is a new video beside the original, as a crop is a new screenshot.
 - Undo takes back the last change to the marks. On a screenshot without changes it opens the one before it, and it never deletes a screenshot. It also brings back the screenshot that was deleted last.
 - Deleting does not ask first. Files go to the Trash, or the Recycle Bin on Windows, and the menu says so.

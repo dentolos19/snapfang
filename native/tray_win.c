@@ -279,3 +279,14 @@ void snapfang_take_keys(const uint8_t *keys, size_t keys_len) {
     if (hook_thread) WaitForSingleObject(ready, INFINITE);
     CloseHandle(ready);
 }
+
+void snapfang_video_open(const uint8_t *path, size_t path_len, double from, double to, int32_t w, int32_t h) {
+    (void)path, (void)path_len, (void)from, (void)to, (void)w, (void)h;
+}
+
+int32_t snapfang_video_frame(uint8_t *rgba, size_t rgba_len, double *at) {
+    (void)rgba, (void)rgba_len, (void)at;
+    return -2;
+}
+
+void snapfang_video_close(void) {}

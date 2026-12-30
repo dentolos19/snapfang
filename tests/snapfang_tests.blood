@@ -284,6 +284,42 @@ test "a video can be trimmed but not marked, copied, or saved again" {
     }
 }
 
+test "a video goes on where it was paused, and anything the user does pauses it" {
+    let s = State {}
+    s.add_shot(Shot { image: sample(400, 300), clip: .Some(Clip { path: "/tmp/video.mp4", seconds: 10.0, end: 10.0 }) })
+    let _ = update(mut s, .Ask(.Play), ui.Cmds.new<Msg>())
+    assert s.request is .Some(.Play)
+    s.request = .None
+    s.is_playing = true
+    s.playhead = .Some(3.0)
+    let _ = update(mut s, .Ask(.Play), ui.Cmds.new<Msg>())
+    assert !s.is_playing && s.request is .None && s.playhead == .Some(3.0)
+    s.is_playing = true
+    let _ = update(mut s, .Configure, ui.Cmds.new<Msg>())
+    assert !s.is_playing && s.playhead == .Some(3.0)
+    // The picture is then the one at the handle.
+    s.is_playing = true
+    let _ = update(mut s, .Hold(1.0), ui.Cmds.new<Msg>())
+    assert !s.is_playing && s.playhead is .None && s.is_frame_stale
+}
+
+test "every frame that FFmpeg writes is shown at its time" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host } {
+        let (shown, last): (str, f32) = ("", 0.0)
+        play_ffmpeg(["/bin/sh", "-c", "printf aaaabbbb; sleep 0.1; printf ccccd"], 2.0, 4) { at, pixels =>
+            if !pixels.is_empty() { shown = "$shown${std.text.from_utf8_lossy(pixels)} "; last = at }
+            true
+        }?
+        assert shown == "aaaa bbbb cccc " && (last - 2.0 - 2.0 / PLAY_RATE.to_f32()).abs() < 0.001
+        let turns = 0u64
+        play_ffmpeg(["/bin/sh", "-c", "sleep 60"], 0.0, 4) { _, _ => turns += 1; turns < 3 }?
+        assert turns == 3
+        let is_failed = try { play_ffmpeg(["/bin/sh", "-c", "exit 1"], 0.0, 4) { _, _ => true }?; false } catch { Failed { .. } => true, std.sys.IoError { .. } => false }
+        assert is_failed
+    }
+}
+
 test "every system's video commands end in the file, and FFmpeg's length is read" {
     let clip = Clip { path: "/tmp/in.mp4", seconds: 9.0, start: 1.5, end: 4.0 }
     for os in [std.os.Os.MacOs, std.os.Os.Windows, std.os.Os.Linux] {
@@ -293,6 +329,9 @@ test "every system's video commands end in the file, and FFmpeg's length is read
         assert argv.contains("/tmp/in.mp4") && argv.contains("/tmp/out.mp4") && argv.contains("1.500") && argv.contains("2.500")
         // A copy would leave what was cut inside the file.
         assert !argv.contains("copy") && !argv.contains("PresetPassthrough")
+        // Playing keeps to the trim, from where it was paused.
+        let playing = play_command(clip, 2.0, 640u32, 360u32)
+        assert playing.contains("2.000") && playing[8] == "2.000" && playing[10] == "fps=30,scale=640:360"
     }
     assert printed_length("  Duration: 01:02:03.50, start: 0.0") is .Some(seconds) && seconds == 3723.5
     assert printed_length("  Duration: N/A, start") is .None && printed_length("") is .None

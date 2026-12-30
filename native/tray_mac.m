@@ -1,4 +1,6 @@
 #import <AppKit/AppKit.h>
+#import <AVFoundation/AVFoundation.h>
+#import <QuartzCore/QuartzCore.h>
 #include "tray.h"
 
 #define PORT_NAME CFSTR("me.dennise.snapfang.tray")
@@ -169,4 +171,67 @@ void snapfang_take_keys(const uint8_t *keys, size_t keys_len) {
     if (!is_ready) is_ready = !atexit(give_keys_back);
     has_keys = true;
     for (size_t i = 0; i < sizeof(system_keys) / sizeof(*system_keys); i++) CGSSetSymbolicHotKeyEnabled(system_keys[i], false);
+}
+
+static AVPlayer *player;
+static AVPlayerItemVideoOutput *frames;
+static bool is_at_end;
+static id end_watcher;
+
+void snapfang_video_open(const uint8_t *path, size_t path_len, double from, double to, int32_t w, int32_t h) {
+    @autoreleasepool {
+        frames = [[AVPlayerItemVideoOutput alloc] initWithPixelBufferAttributes:@{
+            (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+            (id)kCVPixelBufferWidthKey: @(w),
+            (id)kCVPixelBufferHeightKey: @(h),
+        }];
+        AVPlayerItem *video = [AVPlayerItem playerItemWithURL:[NSURL fileURLWithPath:text(path, path_len)]];
+        [video addOutput:frames];
+        video.forwardPlaybackEndTime = CMTimeMakeWithSeconds(to, 600);
+        is_at_end = false;
+        end_watcher = [NSNotificationCenter.defaultCenter addObserverForName:AVPlayerItemDidPlayToEndTimeNotification
+                                                                      object:video
+                                                                       queue:NSOperationQueue.mainQueue
+                                                                  usingBlock:^(NSNotification *note) {
+            (void)note;
+            is_at_end = true;
+        }];
+        player = [AVPlayer playerWithPlayerItem:video];
+        player.actionAtItemEnd = AVPlayerActionAtItemEndPause;
+        [player seekToTime:CMTimeMakeWithSeconds(from, 600) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
+        [player play];
+    }
+}
+
+int32_t snapfang_video_frame(uint8_t *rgba, size_t rgba_len, double *at) {
+    @autoreleasepool {
+        if (player.currentItem.status == AVPlayerItemStatusFailed) return -2;
+        if (is_at_end) return -1;
+        if (player.currentItem.status != AVPlayerItemStatusReadyToPlay) return 0;
+        CMTime now = [frames itemTimeForHostTime:CACurrentMediaTime()];
+        // Nothing moves on the screen for long, and then the video has no new frames either.
+        if (player.timeControlStatus == AVPlayerTimeControlStatusPlaying) *at = CMTimeGetSeconds(now);
+        if (![frames hasNewPixelBufferForItemTime:now]) return 0;
+        CVPixelBufferRef picture = [frames copyPixelBufferForItemTime:now itemTimeForDisplay:NULL];
+        if (!picture) return 0;
+        CVPixelBufferLockBaseAddress(picture, kCVPixelBufferLock_ReadOnly);
+        const uint8_t *base = CVPixelBufferGetBaseAddress(picture);
+        size_t w = CVPixelBufferGetWidth(picture), h = CVPixelBufferGetHeight(picture), stride = CVPixelBufferGetBytesPerRow(picture);
+        bool fits = base && w * h * 4 == rgba_len;
+        for (size_t y = 0; fits && y < h; y++) {
+            const uint32_t *from = (const uint32_t *)(base + y * stride);
+            uint32_t *to = (uint32_t *)(rgba + y * w * 4);
+            // Swaps blue and red, and leaves nothing see-through.
+            for (size_t x = 0; x < w; x++) to[x] = 0xff000000u | (from[x] & 0xff00u) | (from[x] & 0xffu) << 16 | (from[x] >> 16 & 0xffu);
+        }
+        CVPixelBufferUnlockBaseAddress(picture, kCVPixelBufferLock_ReadOnly);
+        CVPixelBufferRelease(picture);
+        return fits ? 1 : -2;
+    }
+}
+
+void snapfang_video_close(void) {
+    [player pause];
+    if (end_watcher) [NSNotificationCenter.defaultCenter removeObserver:end_watcher];
+    player = nil, frames = nil, end_watcher = nil;
 }

@@ -70,7 +70,7 @@ fn thumbnail(img: image.Image) -> image.Image fails { image.Error } {
 
 /// Work that needs the window or the system, which `update` cannot reach. The main loop does it.
 @derive(Copy, Eq)
-pub enum Request { Capture(Mode), Crop(ui.Rect), Copy, Save, Delete, Play, Trim, Stop, Show, Quit }
+pub enum Request { Capture(Mode), Crop(ui.Rect), Copy, Save, Delete, Play, OpenOutside, Trim, Stop, Show, Quit }
 
 /// What was clicked with the right button. A picture comes with the mark that is there.
 @derive(Copy)
@@ -121,6 +121,9 @@ pub struct State {
     /// Whether the pointer holds a handle of the trim, and whether the frame shown is not the one there.
     is_sliding: bool = false
     is_frame_stale: bool = false
+    /// Whether the recording plays, and the second it has reached, where it goes on after a pause.
+    is_playing: bool = false
+    playhead: Option<f32> = .None
     /// The screenshot that was deleted last and where it was, for Undo.
     deleted: Option<(u64, Shot)> = .None
     menu: Option<Menu> = .None
@@ -215,6 +218,7 @@ fn State.show(mut s: State, i: u64) {
     s.current = i
     s.is_stale = true
     s.is_frame_stale = false
+    s.playhead = .None
     s.is_sliding = false
     s.close_settings()
     s.release()
@@ -268,6 +272,7 @@ fn State.slide(mut s: State, to: f32, is_new: bool) {
     if is_new { clip.hold(to) }
     clip.slide(to)
     s.shots[s.current].clip = .Some(move clip)
+    s.playhead = .None
     s.is_frame_stale = true
 }
 
@@ -321,12 +326,14 @@ fn typing_id() -> ui.Id {
 fn color_at(i: u64) -> ui.Color { ui.Color.from_rgb(COLORS[i].0, 1.0) }
 
 pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    // Whatever the user does pauses the video.
+    let was_playing = std.mem.replace(mut s.is_playing, false)
     match move msg {
         .Ask(request) => {
             s.menu = .None
             s.commit()
             s.notice = ""
-            s.request = .Some(request)
+            if !(was_playing && request is .Play) { s.request = .Some(request) }
         }
         .Pick(tool) => {
             s.commit()
@@ -689,11 +696,21 @@ fn moment(seconds: f32) -> str {
 fn trimmer(s: State, mut v: ui.View<Msg>, clip: Clip) {
     let time = v.style(text_style(12.0, ui.FACE_MEDIUM, INK))
     dock(mut v) { mut v =>
-        push_button(mut v, "play", ButtonSpec { label: "Play", icon: .Some(.Play), is_off: s.is_trimming }, .Ask(.Play))
+        // The same width for both, so that the track stays where it is.
+        v.row("playing", ui.Box { w: .Fixed { pt: 78.0 }, justify: .Center }) { mut v =>
+            let (label, icon, request) = if clip.seconds <= 0.0 {
+                ("Open", Icon.Play, Request.OpenOutside)
+            } else if s.is_playing {
+                ("Pause", Icon.Pause, Request.Play)
+            } else {
+                ("Play", Icon.Play, Request.Play)
+            }
+            push_button(mut v, "play", ButtonSpec { label, icon: .Some(icon), is_off: s.is_trimming }, .Ask(request))
+        }
         v.rect("divider", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(EDGE)) }), ..ui.Box.fixed(1.0, 18.0) })
         if clip.seconds <= 0.0 {
             v.row("note", ui.Box { w: .Hug, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-                v.text("text", "Install FFmpeg to trim videos.", v.style(text_style(12.0, ui.FACE_REGULAR, MUTED)))
+                v.text("text", "Install FFmpeg to play and trim videos here.", v.style(text_style(12.0, ui.FACE_REGULAR, MUTED)))
             }
             return
         }
@@ -717,6 +734,10 @@ fn track(s: State, mut v: ui.View<Msg>, clip: Clip) {
             c.line(ui.canvas.Pt.new(from, middle), ui.canvas.Pt.new(to, middle), ui.canvas.StrokeStyle { ink: rgb(SHUTTER), ..line })
             for x in [from, to] {
                 c.line(ui.canvas.Pt.new(x, middle - 8.0), ui.canvas.Pt.new(x, middle + 8.0), ui.canvas.StrokeStyle { width: 5.0, ink: rgb(INK), ..line })
+            }
+            if s.playhead is .Some(at) {
+                let x = TRACK_PAD + at.max(clip.start).min(clip.end) / seconds * span
+                c.line(ui.canvas.Pt.new(x, middle), ui.canvas.Pt.new(x, middle), ui.canvas.StrokeStyle { width: 11.0, ink: rgb(INK), ..line })
             }
         }
     }
@@ -831,8 +852,9 @@ fn menu_items(s: State, place: Place) -> Vec<MenuItem> {
     }
     let .Some(shot) = s.shot() else { return move items }
     if s.selected is .Some(_) { items.push(MenuItem { label: "Delete Mark", msg: .Delete }) }
-    if shot.clip is .Some(_) {
-        items.push(MenuItem { label: "Play", msg: .Ask(.Play) })
+    if shot.clip is .Some(clip) {
+        if clip.seconds > 0.0 { items.push(MenuItem { label: "Play", msg: .Ask(.Play) }) }
+        items.push(MenuItem { label: "Open in Default Player", msg: .Ask(.OpenOutside) })
     } else {
         items.push(MenuItem { label: "Copy", msg: .Ask(.Copy) })
         items.push(MenuItem { label: "Save", msg: .Ask(.Save) })
