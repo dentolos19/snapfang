@@ -184,6 +184,118 @@ test "the oldest shot makes room, but not for a crop of itself" {
     assert s.current == 3
 }
 
+test "a click finds the mark that is there, and the inside of a box only as a last resort" {
+    let pen = Mark { tool: .Pen, points: [ui.canvas.Pt.new(200.0, 10.0)], color: color_at(0), width: 4.0 }
+    let marks: Vec<Mark> = [mark(.Redact, 40.0, 40.0, 60.0, 60.0), mark(.Box, 10.0, 10.0, 100.0, 100.0), mark(.Arrow, 0.0, 200.0, 200.0, 200.0), move pen]
+    let extents = [m.bounds() for m in marks]
+    for (x, y, found) in [
+        (50.0f32, 50.0f32, Option<u64>.Some(0)), (10.0, 70.0, .Some(1)), (80.0, 80.0, .Some(1)), (100.0, 205.0, .Some(2)),
+        (100.0, 210.0, .None), (203.0, 12.0, .Some(3)), (150.0, 150.0, .None),
+    ] { assert mark_at(marks.view_of(), extents.view_of(), ui.canvas.Pt.new(x, y), 5.0) == found }
+}
+
+test "a selected mark moves, changes color, and goes away, and Undo brings each back" {
+    provide { ui.WindowHost } {
+        let s = State {}
+        s.add_shot(Shot { image: sample(400, 300), marks: [mark(.Arrow, 50.0, 50.0, 150.0, 50.0), mark(.Redact, 200.0, 200.0, 260.0, 240.0)] })
+        let window = ui.Window.open(1080.0, 740.0, "", .Dark, ui.SurfaceMode.Headless {})
+        let scene = ui.Scene.new<Msg>(1080.0, 740.0)
+        let top = BAR_HEIGHT + 1.0 + MARGIN + (740.0 - BAR_HEIGHT - 1.0 - MARGIN - DOCK_SPACE - 300.0) / 2.0
+        let left = 340.0f32
+        frame(mut scene, mut window, s)
+        scene.input_with(mut s, .Key { key: .Char { ch: 115u32 }, mods: ui.Mods {} }, draw, update)
+        assert s.tool is .Select
+        frame(mut scene, mut window, s)
+        scene.input_with(mut s, .Down { x: left + 100.0, y: top + 52.0 }, draw, update)
+        assert s.selected is .Some(0) && s.shots[0].history.is_empty()
+        frame(mut scene, mut window, s)
+        for x in [110.0f32, 130.0f32] {
+            scene.input_with(mut s, .Move { x: left + x, y: top + 72.0 }, draw, update)
+            frame(mut scene, mut window, s)
+        }
+        scene.input_with(mut s, .Up { x: left + 130.0, y: top + 72.0 }, draw, update)
+        assert s.shots[0].marks[0].bounds() == ui.Rect.new(80.0, 70.0, 100.0, 0.0)
+        // Without the button held, the pointer moves nothing.
+        scene.input_with(mut s, .Move { x: left + 10.0, y: top + 10.0 }, draw, update)
+        assert s.shots[0].marks[0].points[0].x == 80.0 && s.shots[0].history.len() == 1
+        let _ = update(mut s, .Paint(3), ui.Cmds.new<Msg>())
+        assert s.shots[0].marks[0].color == color_at(3) && s.shots[0].marks[1].color == color_at(0)
+        frame(mut scene, mut window, s)
+        scene.input_with(mut s, .Key { key: .Backspace, mods: ui.Mods {} }, draw, update)
+        assert s.shots[0].marks.len() == 1 && s.shots[0].marks[0].tool is .Redact && s.selected is .None
+        s.undo()
+        assert s.shots[0].marks.len() == 2 && s.shots[0].marks[0].color == color_at(3)
+        s.undo()
+        assert s.shots[0].marks[0].color == color_at(0)
+        s.undo()
+        assert s.shots[0].marks[0].bounds() == ui.Rect.new(50.0, 50.0, 100.0, 0.0) && !s.can_undo()
+        // A click beside every mark selects nothing.
+        frame(mut scene, mut window, s)
+        scene.input_with(mut s, .Down { x: left + 300.0, y: top + 100.0 }, draw, update)
+        assert s.selected is .None && s.draft is .None
+        window.close()
+    }
+}
+
+test "the handles of a trim stay in the video and apart" {
+    let c = Clip { path: "", seconds: 10.07, end: 10.07 }
+    assert !c.is_trimmed()
+    c.hold(2.0)
+    c.slide(2.34)
+    assert c.start == 2.3 && c.held() == 2.3 && c.is_trimmed()
+    c.slide(-4.0)
+    assert c.start == 0.0
+    c.slide(20.0)
+    assert (c.start - 9.87).abs() < 0.01
+    c.start = 3.0
+    c.hold(9.0)
+    c.slide(1.0)
+    assert c.is_end_held && (c.end - 3.2).abs() < 0.01
+    c.slide(99.0)
+    assert c.end == c.seconds
+    assert moment(65.27) == "1:05.3" && decimal(1.05) == "1.050" && decimal(12.3) == "12.300"
+}
+
+test "a video can be trimmed but not marked, copied, or saved again" {
+    provide { ui.WindowHost } {
+        let s = State {}
+        s.add_shot(Shot { image: sample(400, 300), clip: .Some(Clip { path: "/tmp/video.mp4", seconds: 10.0, end: 10.0 }) })
+        let window = ui.Window.open(1080.0, 740.0, "", .Dark, ui.SurfaceMode.Headless {})
+        let scene = ui.Scene.new<Msg>(1080.0, 740.0)
+        frame(mut scene, mut window, s)
+        scene.input_with(mut s, .Down { x: 540.0, y: 350.0 }, draw, update)
+        scene.input_with(mut s, .Key { key: .Char { ch: 98u32 }, mods: ui.Mods {} }, draw, update)
+        scene.input_with(mut s, .Key { key: .Char { ch: 99u32 }, mods: ui.Mods { cmd: true } }, draw, update)
+        assert s.draft is .None && s.tool is .Arrow && s.request is .None
+        // Finds the track by its handle: the first press on the left half holds the start.
+        let y = 740.0f32 - DOCK_SPACE / 2.0
+        scene.input_with(mut s, .Down { x: 500.0, y }, draw, update)
+        frame(mut scene, mut window, s)
+        scene.input_with(mut s, .Move { x: 520.0, y }, draw, update)
+        frame(mut scene, mut window, s)
+        scene.input_with(mut s, .Up { x: 520.0, y }, draw, update)
+        let .Some(clip) = s.clip() else { assert false; return }
+        assert clip.start > 1.0 && clip.start < 5.0 && clip.end == 10.0 && s.is_frame_stale && !s.is_sliding
+        scene.input_with(mut s, .Key { key: .Right, mods: ui.Mods {} }, draw, update)
+        assert s.clip() is .Some(moved) && (moved.start - clip.start - 0.1).abs() < 0.01
+        window.close()
+    }
+}
+
+test "every system's video commands end in the file, and FFmpeg's length is read" {
+    let clip = Clip { path: "/tmp/in.mp4", seconds: 9.0, start: 1.5, end: 4.0 }
+    for os in [std.os.Os.MacOs, std.os.Os.Windows, std.os.Os.Linux] {
+        let peeked = peek_command(os, clip.path, 1.5, "/tmp/frame.png")
+        assert peeked[peeked.len() - 1] == "/tmp/frame.png"
+        let argv = trim_command(os, clip, "/tmp/out.mp4")
+        assert argv.contains("/tmp/in.mp4") && argv.contains("/tmp/out.mp4") && argv.contains("1.500") && argv.contains("2.500")
+        // A copy would leave what was cut inside the file.
+        assert !argv.contains("copy") && !argv.contains("PresetPassthrough")
+    }
+    assert printed_length("  Duration: 01:02:03.50, start: 0.0") is .Some(seconds) && seconds == 3723.5
+    assert printed_length("  Duration: N/A, start") is .None && printed_length("") is .None
+}
+
 test "a letter picks its tool once there is a screenshot" {
     provide { ui.WindowHost } {
         let s = State {}

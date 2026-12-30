@@ -1,0 +1,154 @@
+/// Looks into recordings and trims them with tools that run beside the app. Blood cannot read video.
+namespace snapfang
+
+/// A recording that is open in the window. Times are in seconds.
+pub struct Clip {
+    path: str
+    /// How long it runs, or 0 when nothing here can read it.
+    seconds: f32
+    /// Whether it has more pixels than H.264 can keep at 60 frames per second on macOS.
+    is_large: bool = false
+    /// What a trim keeps.
+    start: f32 = 0.0
+    end: f32
+    /// Which of the two moved last.
+    is_end_held: bool = false
+}
+
+/// The shortest video a trim leaves.
+const MIN_CLIP: f32 = 0.2
+
+pub fn Clip.is_trimmed(c: Clip) -> bool { c.start > 0.0 || c.end < c.seconds }
+
+/// The time of the handle that moved last.
+pub fn Clip.held(c: Clip) -> f32 { if c.is_end_held { c.end } else { c.start } }
+
+/// Takes the handle closer to `at`.
+pub fn Clip.hold(mut c: Clip, at: f32) { c.is_end_held = (at - c.end).abs() < (at - c.start).abs() }
+
+/// Moves the held handle to a tenth of a second, which is what the window shows.
+pub fn Clip.slide(mut c: Clip, to: f32) {
+    let at = (to * 10.0).round() / 10.0
+    if c.is_end_held { c.end = at.max(c.start + MIN_CLIP).min(c.seconds) } else { c.start = at.min(c.end - MIN_CLIP).max(0.0) }
+}
+
+/// Writes the frame at a time as a PNG, and prints how long the video runs and whether it is large.
+const MAC_PEEK: str = r#"ObjC.import("AVFoundation"); ObjC.import("CoreMedia"); ObjC.import("AppKit")
+function run([path, at, to]) {
+  const asset = $.NSClassFromString("AVURLAsset").URLAssetWithURLOptions($.NSURL.fileURLWithPath(path), $())
+  const seconds = $.CMTimeGetSeconds(asset.duration)
+  const frames = $.NSClassFromString("AVAssetImageGenerator").assetImageGeneratorWithAsset(asset)
+  frames.maximumSize = { width: 1600, height: 1600 }
+  frames.requestedTimeToleranceBefore = frames.requestedTimeToleranceAfter = $.CMTimeMake(0, 600)
+  const time = $.CMTimeMake(Math.max(Math.min(Number(at), seconds - 0.05), 0) * 600, 600)
+  const picture = $.NSBitmapImageRep.alloc.initWithCGImage(frames.copyCGImageAtTimeActualTimeError(time, null, null))
+  picture.representationUsingTypeProperties(4, $()).writeToFileAtomically(to, true)
+  const size = asset.tracks.objectAtIndex(0).naturalSize
+  return `${seconds} ${size.width * size.height > 4194304}`
+}"#
+
+/// A time as every tool reads it.
+fn decimal(seconds: f32) -> str {
+    let ms = (seconds * 1000.0).round().to_u64()
+    let rest = ms % 1000
+    let zeros = if rest < 10 { "00" } else if rest < 100 { "0" } else { "" }
+    "${ms / 1000}.$zeros$rest"
+}
+
+/// The command that writes the frame of `path` at `at` seconds to `to`.
+fn peek_command(os: std.os.Os, path: str, at: f32, to: str) -> Vec<str> {
+    if os is .MacOs { return ["/usr/bin/osascript", "-l", "JavaScript", "-e", MAC_PEEK, path.clone(), decimal(at), to.clone()] }
+    ["ffmpeg", "-hide_banner", "-ss", decimal(at), "-i", path.clone(), "-frames:v", "1", "-vf", "scale='min(1600,iw)':-2", to.clone()]
+}
+
+/// The length that FFmpeg prints as `Duration: 00:01:02.50,`.
+fn printed_length(text: str) -> Option<f32> {
+    let total = 0.0f64
+    let rest = (std.text.split_once(text, "Duration: ") catch { std.NotFound => return .None }).after
+    let time = (std.text.split_once(rest, ",") catch { std.NotFound => return .None }).before
+    for part in time.split(":") { total = total * 60.0 + (std.num.parse_f64(part) catch { std.Malformed => return .None }) }
+    .Some(total.to_f32())
+}
+
+/// The frame of the video at `at` seconds, how long the video runs, and whether it is large.
+fn peek(path: str, at: f32) -> (image.Image, f32, bool)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process }
+    fails { Failed, image.Error, std.sys.IoError }
+{
+    let dir = std.r#test.TempDir.with_prefix("snapfang")?
+    defer dir.close_quiet()
+    let to = std.path.join(dir.path(), "frame.png")
+    let os = std.os.target()
+    let command = std.sys.argv_command(peek_command(os, path, at, to))
+    command.stdout = .Capture
+    let output = std.sys.Process.run_status(command)?
+    if !std.sys.Fs.exists(to)? { fail Failed { message: "The video could not be read." } }
+    let frame = image.flatten_rgba(image.decode(std.sys.Fs.read(to)?, image.Caps { max_pixels: image.MAX_RASTER_PIXELS })?, 0xffffffu32)?
+    if !(os is .MacOs) { return (move frame, printed_length(output.stderr) ?? 0.0, false) }
+    let printed = output.stdout.trim()
+    let seconds = std.num.parse_f64(printed.split(" ")[0]) catch { std.Malformed => 0.0 }
+    (move frame, seconds.to_f32(), printed.ends_with("true"))
+}
+
+/// The recording at `path`, ready for the filmstrip. Shows a blank picture when nothing here can read it.
+fn open_video(path: str) -> Shot needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let (frame, seconds, is_large) = try { peek(path, 0.0)? } catch {
+        Failed { .. } | std.sys.IoError { .. } | image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => {
+            let pixels: Vec<u8> = Vec.filled(640 * 360 * 4, 32u8)
+            for i in 0..640 * 360 { pixels[i * 4 + 3] = 255u8 }
+            (image.Image { w: 640u32, h: 360u32, pixels: move pixels }, 0.0f32, false)
+        }
+    }
+    Shot { image: move frame, clip: .Some(Clip { path: path.clone(), seconds, is_large, end: seconds }) }
+}
+
+/// The command that writes `length` seconds of `path` from `start` on to `to`.
+/// It encodes again, because a plain copy would keep frames from before the start inside the file.
+fn trim_command(os: std.os.Os, clip: Clip, to: str) -> Vec<str> {
+    let (start, length) = (decimal(clip.start), decimal(clip.end - clip.start))
+    if os is .MacOs {
+        // H.264 plays in more places, but macOS halves the frame rate of large videos with it.
+        let preset = if clip.is_large { "PresetHEVCHighestQuality" } else { "PresetHighestQuality" }
+        return ["/usr/bin/avconvert", "--source", clip.path.clone(), "--output", to.clone(), "--preset", preset, "--start", start, "--duration", length]
+    }
+    let command: Vec<str> = ["ffmpeg", "-loglevel", "error", "-ss", start, "-i", clip.path.clone(), "-t", length]
+    for part in ENCODER { command.push(part.clone()) }
+    command.push(to.clone())
+    move command
+}
+
+/// Saves what the trim keeps as a new video and returns its path. The original stays as it is.
+/// `turn` runs the window once and returns whether to go on.
+fn trim(clip: Clip, turn: |u64| -> bool) -> str
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process }
+    fails { Failed, std.sys.IoError }
+{
+    check_exists(clip.path)?
+    let path = new_path(if std.os.target() is .MacOs { "mov" } else { "mp4" })?
+    // The folder only ever gets whole videos. A folder inside it is on the same disk, so the move is instant.
+    let dir = std.r#test.TempDir.new_in(folder()?, ".trim")?
+    defer dir.close_quiet()
+    let part = std.path.join(dir.path(), std.path.file_name(path) ?? "trim")
+    let child = std.sys.spawn_stdin(std.sys.argv_command(trim_command(std.os.target(), clip, part)))?
+    if run_beside(mut child, 100, turn) {
+        child.abort()
+        fail Failed { message: "The trim was stopped." }
+    }
+    let result = child.close()?
+    if !(result.status is .Code { code: 0 }) || !std.sys.Fs.exists(part)? {
+        fail Failed { message: "The trim failed. ${result.stderr.trim().split("\n")[0]}" }
+    }
+    std.sys.Fs.rename(part, path)?
+    move path
+}
+
+fn check_exists(path: str) needs { std.sys.Fs } fails { Failed, std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { fail Failed { message: "The video is no longer in Pictures/Snapfang." } }
+}
+
+/// Opens the video in the app that the system uses for videos.
+fn play(path: str) needs { std.sys.Fs, std.sys.Process } fails { Failed, std.sys.IoError } {
+    check_exists(path)?
+    let program = match std.os.target() { .MacOs => "/usr/bin/open", .Windows => "explorer.exe", _ => "xdg-open" }
+    let _ = std.sys.Process.run_status(std.sys.argv_command([program, path.clone()]))?
+}

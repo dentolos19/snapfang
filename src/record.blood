@@ -8,6 +8,9 @@ while read -r line && [ "$line" != q ] && kill -0 "$recorder" 2> /dev/null; do :
 kill -INT "$recorder" 2> /dev/null
 wait "$recorder""#
 
+/// Quality 18 is where H.264 stops looking different from the screen.
+const ENCODER: [str; 8] = ["-c:v", "libx264", "-crf", "18", "-preset", "veryfast", "-pix_fmt", "yuv420p"]
+
 const EVEN_SIZE: str = "crop=trunc(iw/2)*2:trunc(ih/2)*2"
 
 /// Which part of the screen to record. None is all of it.
@@ -61,10 +64,7 @@ pub fn record_command(os: std.os.Os, tool: str, output: i32, area: Option<ui.Rec
             }
         }
     }
-    if recorder[0] == "ffmpeg" {
-        // Quality 18 is where H.264 stops looking different from the screen.
-        for part in ["-c:v", "libx264", "-crf", "18", "-preset", "veryfast", "-pix_fmt", "yuv420p"] { recorder.push(part.clone()) }
-    }
+    if recorder[0] == "ffmpeg" { for part in ENCODER { recorder.push(part.clone()) } }
     recorder.push(path.clone())
     // ffmpeg reads `q` on its own, and Windows has no signal to send it.
     if os is .Windows { return move recorder }
@@ -88,6 +88,26 @@ fn recorder() -> str needs { std.sys.Env, std.sys.Fs } fails { Failed } {
     first_installed(tools.view_of(), "record the screen")?
 }
 
+/// Runs the window beside `child` until `turn`, which gets how often `every_ms` has passed, says to stop or the child ends.
+/// Returns whether the child still runs.
+fn run_beside(mut child: std.sys.PipeChild, every_ms: u64, turn: |u64| -> bool) -> bool
+    needs { std.sys.Clock, std.sys.Process }
+{
+    let timer = std.time.Timer.start()
+    let (count, is_running) = (0u64, true)
+    while is_running && turn(count) {
+        let now = timer.elapsed_ms() / every_ms
+        if now == count { continue }
+        count = now
+        is_running = try {
+            // Fails once the child is gone.
+            child.write_all("\n")?
+            true
+        } catch { std.sys.IoError { .. } => false }
+    }
+    is_running
+}
+
 /// Records until the user stops it, and returns the path of the video.
 /// `turn` runs the window once and returns whether to go on.
 pub fn record(output: i32, area: Option<ui.Rect>, turn: |u64| -> bool) -> str
@@ -96,19 +116,8 @@ pub fn record(output: i32, area: Option<ui.Rect>, turn: |u64| -> bool) -> str
 {
     let path = new_path(if std.os.target() is .MacOs { "mov" } else { "mp4" })?
     let command = std.sys.argv_command(record_command(std.os.target(), recorder()?, output, area, path))
-    let timer = std.time.Timer.start()
     let child = std.sys.spawn_stdin(command)?
-    let (seconds, is_running) = (0u64, true)
-    while is_running && turn(seconds) {
-        let now = timer.elapsed_ms() / 1000
-        if now == seconds { continue }
-        seconds = now
-        is_running = try {
-            // Fails once the recorder is gone.
-            child.write_all("\n")?
-            true
-        } catch { std.sys.IoError { .. } => false }
-    }
+    let is_running = run_beside(mut child, 1000, turn)
     // A recorder that already ended has nothing left to stop.
     if is_running { try { child.write_all("q\n")? } catch { std.sys.IoError { .. } => is_running = false } }
     let result = child.close()?

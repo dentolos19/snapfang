@@ -7,8 +7,8 @@ A camera viewfinder in a dark room. The screenshot is the only bright thing in t
 - **Bar**: The four captures on the left, the size of the screenshot or the last message in the middle, and Undo, Copy, and Save on the right. In narrow windows the captures show only their icons.
 - **Stage**: The screenshot on a dotted background, scaled down to fit and never up.
 - **Launcher**: Fills the stage when there is no screenshot, with one cell for each action, what it does, and its key.
-- **Filmstrip**: The last eight screenshots on the left, newest first. It appears with the second one, and a click opens one again.
-- **Dock**: Annotation tools and colors, floating below the screenshot. The first letter of a tool picks it.
+- **Filmstrip**: The last eight screenshots and recordings on the left, newest first. Recordings have a play sign. It appears with the second one, and a click opens one again.
+- **Dock**: Annotation tools and colors, floating below the screenshot. The first letter of a tool picks it, and in narrow windows the tools show only their icons. For a recording it holds Play, the two handles of the trim, and Trim.
 
 macOS draws its window buttons over the bar, so the bar is 52 points high and its content starts to the right of them there.
 
@@ -37,7 +37,10 @@ A small capsule with a red dot, the elapsed time, and Stop. It sits at the botto
 
 - The window hides before a capture and returns with the result.
 - While recording, Record becomes a red Stop button with the elapsed time, and the other buttons are off.
-- Undo removes the last mark. On a screenshot without marks it opens the one before it, and it never deletes a screenshot.
+- Select takes the mark under the pointer, puts corner brackets around it, and moves it with a drag. A color recolors it, and Delete removes it.
+- The picture of a recording follows the handle that moved last. The arrow keys move that handle by a tenth of a second.
+- A trim is a new video beside the original, as a crop is a new screenshot.
+- Undo takes back the last change to the marks. On a screenshot without changes it opens the one before it, and it never deletes a screenshot.
 - The window also hides while recording, unless nothing else can stop it.
 - Closing the window leaves the app in the tray. Without a tray it quits.
 
@@ -45,7 +48,7 @@ A small capsule with a red dot, the elapsed time, and Stop. It sits at the botto
 
 The interface colors are in [`style.blood`](src/style.blood), and the icons are in [`icons.blood`](src/icons.blood).
 
-- **Orange**: What is selected, and Save. It carries dark text, because white is too faint on it.
+- **Orange**: What is selected, Save, and Trim. It carries dark text, because white is too faint on it.
 - **Red**: Recording only.
 - **Grays**: Everything else.
 

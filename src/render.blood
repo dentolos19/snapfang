@@ -16,12 +16,26 @@ fn paint_box<Msg>(mut v: ui.View<Msg>, r: ui.Rect, style: ui.Style) {
     }
 }
 
+/// What a mark covers, in image pixels.
+fn extent<Msg>(mut v: ui.View<Msg>, m: Mark) -> ui.Rect {
+    let r = m.bounds()
+    match m.tool {
+        .Text => {
+            let font = ui.Font.sized(m.width * 6.0, ui.FACE_SEMIBOLD)
+            ui.Rect.new(r.x, r.y, v.measure_text(m.text, font), font.size_pt * 1.25)
+        }
+        .Arrow | .Pen => r.inset(-m.width / 2.0)
+        _ => r
+    }
+}
+
 fn paint_mark<Msg>(mut v: ui.View<Msg>, m: Mark, size: ui.Size, scale: f32) {
     let r = m.bounds()
     let box = ui.Rect.new(r.x * scale, r.y * scale, r.w * scale, r.h * scale)
     let width = m.width * scale
     let stroke = ui.canvas.StrokeStyle { width, ink: m.color, caps: ui.CAP_ROUND }
     match m.tool {
+        .Select => {}
         .Arrow => v.canvas("arrow", size) { mut c, _ =>
             let from = scaled(m.points[0], scale)
             let to = scaled(m.points[1], scale)

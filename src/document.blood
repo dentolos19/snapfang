@@ -1,11 +1,11 @@
-/// The screenshot being edited and the marks drawn on it. Every point is in image pixels.
+/// What is open: a screenshot with the marks drawn on it, or a recording. Every point is in image pixels.
 namespace snapfang
 
 /// Something went wrong, in words the user can read.
 pub struct Failed { message: str }
 
 @derive(Eq, Show, Copy)
-pub enum Tool { Arrow, Box, Pen, Text, Redact, Crop }
+pub enum Tool { Select, Arrow, Box, Pen, Text, Redact, Crop }
 
 pub struct Mark {
     tool: Tool
@@ -18,8 +18,13 @@ pub struct Mark {
 }
 
 pub struct Shot {
+    /// The screenshot, or the frame of the recording that is shown.
     image: image.Image
     marks: Vec<Mark> = []
+    /// The marks as they were before each change, for Undo.
+    history: Vec<Vec<Mark>> = []
+    /// Only a recording has one.
+    clip: Option<Clip> = .None
     /// A small copy of `image` in the window, once it is uploaded.
     thumb: ui.ImageId = ui.ImageId.none()
 }
@@ -46,7 +51,42 @@ pub fn Mark.is_visible(m: Mark) -> bool {
             let r = m.bounds()
             r.w + r.h >= 4.0
         }
+        .Select => false
     }
+}
+
+fn distance(p: ui.canvas.Pt, a: ui.canvas.Pt, b: ui.canvas.Pt) -> f32 {
+    let (dx, dy) = (b.x - a.x, b.y - a.y)
+    let along = (((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy).max(0.001)).max(0.0).min(1.0)
+    let (ex, ey) = (p.x - a.x - dx * along, p.y - a.y - dy * along)
+    (ex * ex + ey * ey).sqrt()
+}
+
+/// The newest mark within `reach` of `at`. `extents` is what each mark covers.
+/// The inside of a box counts only when nothing else is there.
+pub fn mark_at(marks: [Mark], extents: [ui.Rect], at: ui.canvas.Pt, reach: f32) -> Option<u64> {
+    for is_inside in [false, true] {
+        for n in 0..marks.len() {
+            let i = marks.len() - 1 - n
+            let m = marks[i]
+            let near = extents[i].inset(-reach).contains(at.x, at.y)
+            let is_hit = match m.tool {
+                .Arrow | .Pen => {
+                    let last = m.points.len() - 1
+                    let is_close = false
+                    for p in 0..std.num.max(last, 1) {
+                        if distance(at, m.points[p], m.points[std.num.min(p + 1, last)]) <= m.width / 2.0 + reach { is_close = true }
+                    }
+                    is_close
+                }
+                .Box => near && (is_inside || !extents[i].inset(m.width + reach).contains(at.x, at.y))
+                .Text | .Redact => near
+                .Crop | .Select => false
+            }
+            if is_hit { return .Some(i) }
+        }
+    }
+    .None
 }
 
 /// Lines stay readable on both a small region and a full 5K screen.

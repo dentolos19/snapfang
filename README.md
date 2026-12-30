@@ -14,8 +14,9 @@ It is written in [Blood](https://github.com/anomalyco/blood) and uses the captur
 - **Record Region**: Records only the part you drag over.
 - **Tray Icon**: Starts every action and stops a recording from the menu bar or system tray. Closing the window keeps Snapfang there.
 - **Recording Controls**: A small floating window with the time and a Stop button that does not show up in the video.
-- **Annotation**: Arrows, boxes, pen, text, solid redaction, and crop, with undo.
-- **Filmstrip**: Keeps the last eight screenshots open, so you can go back to one.
+- **Annotation**: Arrows, boxes, pen, text, solid redaction, and crop, with undo. Select a mark again to move, recolor, or delete it.
+- **Trimming**: Cuts the start and end off a recording and keeps the original.
+- **Filmstrip**: Keeps the last eight screenshots and recordings open, so you can go back to one.
 - **Output**: Copies a screenshot to the clipboard, or saves everything to `Pictures/Snapfang`.
 
 ## Shortcuts
@@ -29,12 +30,12 @@ It is written in [Blood](https://github.com/anomalyco/blood) and uses the captur
 
 The keys work while Snapfang is open or in the tray. On Linux, bind your own keys to the commands in the system settings. The key or command of either recording also stops the one that runs.
 
-In the window, press `A`, `B`, `P`, `T`, `R`, or `C` for Arrow, Box, Pen, Text, Redact, or Crop.
+In the window, press `S`, `A`, `B`, `P`, `T`, `R`, or `C` for Select, Arrow, Box, Pen, Text, Redact, or Crop.
 
 ## Tech Stack
 
 - [Blood](https://github.com/anomalyco/blood) 0.0.26 for the app, its interface, and its tests.
-- [FFmpeg](https://ffmpeg.org) for recording on Windows and on Linux with X11.
+- [FFmpeg](https://ffmpeg.org) for recording on Windows and on Linux with X11, and for trimming on both.
 
 ## Getting Started
 
@@ -43,9 +44,10 @@ In the window, press `A`, `B`, `P`, `T`, `R`, or `C` for Arrow, Box, Pen, Text, 
 - [Blood](https://github.com/anomalyco/blood) and a C compiler
 - [just](https://just.systems)
 - **macOS**: Screen Recording permission for the app or terminal that starts Snapfang
-- **Windows**: FFmpeg 6 or newer, for recording
+- **Windows**: FFmpeg 6 or newer, for recording and trimming
 - **Linux, Screenshots**: `spectacle`, `gnome-screenshot`, `grim`, or `maim`
 - **Linux, Recording**: `gpu-screen-recorder`, `wf-recorder` (Wayland), or `ffmpeg` (X11)
+- **Linux, Trimming**: `ffmpeg`
 - **Linux, Clipboard**: `wl-clipboard` (Wayland) or `xclip` (X11)
 - **Linux, Tray**: The D-Bus development package, such as `libdbus-1-dev`, when you build the app, and on GNOME the AppIndicator extension
 

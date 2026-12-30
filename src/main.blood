@@ -6,6 +6,9 @@ const USAGE: str = "Usage: snapfang [region | screen | record | record-region]\n
 /// Long enough for the window to leave the screen before it is captured.
 const HIDE_DELAY_MS: i64 = 250
 
+/// How long a handle of the trim rests before its frame is read.
+const FRAME_DELAY_MS: u64 = 120
+
 /// Ctrl + Shift + 1, 2, 3, and 4 as each system numbers its keys, in the order of `MODES`.
 const MAC_KEYS: [u32; 4] = [18u32, 19u32, 20u32, 21u32]
 const WINDOWS_KEYS: [u32; 4] = [0x31u32, 0x32u32, 0x33u32, 0x34u32]
@@ -122,6 +125,7 @@ fn record_screen(
             s.request = .None
             is_open && !is_stopped
         }?
+        if is_open { s.add_shot(open_video(path)) }
         saved(path)
     } catch {
         Failed { message } => message,
@@ -130,6 +134,53 @@ fn record_screen(
     s.recording = .None
     show_in_tray(.None)
     is_open
+}
+
+/// Trims the open recording and opens the result beside it. Returns whether the app goes on.
+fn trim_shot(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State) -> bool
+    needs { TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost }
+{
+    let .Some(clip) = s.clip() else { return true }
+    let (at, is_open) = (s.current, true)
+    s.is_trimming = true
+    scene.invalidate()
+    s.notice = try {
+        let path = trim(clip) { _ =>
+            is_open = step(mut window, mut scene, mut s) && !(s.request is .Some(.Quit))
+            s.request = .None
+            is_open
+        }?
+        s.insert_shot(at + 1, open_video(path))
+        saved(path)
+    } catch {
+        Failed { message } => message,
+        std.sys.IoError { path, kind, .. } => "The trim failed: $kind $path",
+    }
+    s.is_trimming = false
+    is_open
+}
+
+/// Shows the frame where the held handle of the trim is.
+fn show_frame(mut s: State) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    s.is_frame_stale = false
+    let .Some(clip) = s.clip() else { return }
+    try {
+        let (frame, _, _) = peek(clip.path, clip.held())?
+        s.shots[s.current].image = move frame
+        s.is_stale = true
+    } catch {
+        Failed { message } => s.notice = message,
+        std.sys.IoError { path, kind, .. } => s.notice = "The video could not be read: $kind $path",
+        e => s.notice = "The video could not be read: $e",
+    }
+}
+
+fn play_shot(mut s: State) needs { std.sys.Fs, std.sys.Process } {
+    let .Some(clip) = s.clip() else { return }
+    try { play(clip.path)? } catch {
+        Failed { message } => s.notice = message,
+        std.sys.IoError { path, kind, .. } => s.notice = "The video could not be opened: $kind $path",
+    }
 }
 
 fn crop_shot(mut s: State, area: ui.Rect) needs { ui.WindowHost } {
@@ -143,6 +194,7 @@ fn export(mut s: State, is_copy: bool)
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.desktop.Host }
 {
     let .Some(shot) = s.shot() else { return }
+    if shot.clip is .Some(_) { return }
     s.notice = try {
         let png = image.png_encode(render(shot)?)?
         if is_copy {
@@ -193,7 +245,13 @@ fn run(start: Request)
         if window.register_hotkey(i.to_u32(), keys[i], ui.Mods { ctrl: true, shift: true }) { s.hotkeys.push(MODES[i]) }
     }
     let scene = ui.Scene.new<Msg>(1080.0, 740.0)
+    let (held, still) = (0.0f32, std.time.Timer.start())
     loop {
+        if s.is_frame_stale && s.clip() is .Some(clip) {
+            // Reading a frame takes a moment, so it waits until the handle rests.
+            if clip.held() != held { held = clip.held(); still = std.time.Timer.start() }
+            if still.elapsed_ms() >= FRAME_DELAY_MS { show_frame(mut s) }
+        }
         if s.is_stale { upload_pictures(mut window, mut s); scene.invalidate() }
         if s.request is .None && !step(mut window, mut scene, mut s) { return }
         let .Some(request) = s.request else { continue }
@@ -226,6 +284,8 @@ fn run(start: Request)
             .Crop(area) => crop_shot(mut s, area)
             .Copy => export(mut s, true)
             .Save => export(mut s, false)
+            .Play => play_shot(mut s)
+            .Trim => if !trim_shot(mut window, mut scene, mut s) { return }
             .Show => show(mut window, mut s)
             .Quit => return
             // The recording ended by itself before the user stopped it.
