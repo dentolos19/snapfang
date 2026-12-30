@@ -1,8 +1,21 @@
 /// The window: what it holds, what it shows, and how it reacts.
 namespace snapfang
 
-const TOOLS: [(Tool, str); 6] = [
-    (.Arrow, "Arrow"), (.Box, "Box"), (.Pen, "Pen"), (.Text, "Text"), (.Redact, "Redact"), (.Crop, "Crop"),
+struct ToolEntry {
+    tool: Tool
+    name: str
+    icon: Icon
+    /// The letter that picks it, which is the first of its name.
+    key: u32
+}
+
+const TOOLS: [ToolEntry; 6] = [
+    ToolEntry { tool: .Arrow, name: "Arrow", icon: .Arrow, key: 97u32 },
+    ToolEntry { tool: .Box, name: "Box", icon: .Box, key: 98u32 },
+    ToolEntry { tool: .Pen, name: "Pen", icon: .Pen, key: 112u32 },
+    ToolEntry { tool: .Text, name: "Text", icon: .Text, key: 116u32 },
+    ToolEntry { tool: .Redact, name: "Redact", icon: .Redact, key: 114u32 },
+    ToolEntry { tool: .Crop, name: "Crop", icon: .Crop, key: 99u32 },
 ]
 
 /// Each color as `0xRRGGBB` with the name a screen reader says.
@@ -13,18 +26,41 @@ const COLORS: [(u32, str); 6] = [
 
 /// What each of `MODES` does.
 const ABOUT: [str; 4] = [
-    "Capture part of the screen", "Capture the whole screen",
-    "Start or stop a recording", "Record part of the screen",
+    "Drag over a part of the display.", "Take the whole display at once.",
+    "Record the whole display.", "Record only the part you drag over.",
 ]
 
-/// The current shot and the ones Undo can bring back. Each one holds a full image in memory.
+/// The shots in the filmstrip. Each one holds a full image in memory.
 const MAX_SHOTS: u64 = 8
 
-const HEADER_HEIGHT: f32 = 96.0
-/// macOS draws the window buttons on top of the content.
-const TITLE_BAR_HEIGHT: f32 = 28.0
-const FOOTER_HEIGHT: f32 = 32.0
-const MARGIN: f32 = 16.0
+/// The height at which macOS centers its window buttons on the bar.
+const BAR_HEIGHT: f32 = 52.0
+/// macOS draws them on top of the content, up to here.
+const WINDOW_BUTTONS: f32 = 92.0
+/// Below this width the capture buttons show only their icons.
+const COMPACT_WIDTH: f32 = 960.0
+const STRIP_WIDTH: f32 = 72.0
+const THUMB_WIDTH: f32 = 52.0
+const THUMB_HEIGHT: f32 = 37.0
+const DOCK_SPACE: f32 = 76.0
+const CELL_HEIGHT: f32 = 122.0
+const DOT_GAP: f32 = 16.0
+const TYPING_PAD: f32 = 5.0
+const MARGIN: f32 = 20.0
+
+fn Mode.icon(m: Mode) -> Icon {
+    match m { .Region => .Region, .Screen => .Screen, .Record => .Record, .RecordRegion => .RecordRegion }
+}
+
+/// Fits the image into the filmstrip.
+fn thumb_scale(img: image.Image) -> f32 { (THUMB_WIDTH / img.w.to_f32()).min(THUMB_HEIGHT / img.h.to_f32()).min(1.0) }
+
+/// A copy of `img` for the filmstrip, sharp at two pixels per point.
+fn thumbnail(img: image.Image) -> image.Image fails { image.Error } {
+    let scale = (thumb_scale(img) * 2.0).min(1.0)
+    let (w, h) = ((img.w.to_f32() * scale).round().max(1.0), (img.h.to_f32() * scale).round().max(1.0))
+    image.resize(img, w.to_u32(), h.to_u32())?
+}
 
 /// Work that needs the window or the system, which `update` cannot reach. The main loop does it.
 @derive(Copy, Eq)
@@ -37,8 +73,12 @@ pub struct State {
     is_visible: bool = true
     /// How many seconds the running recording has lasted.
     recording: Option<u64> = .None
-    /// The current shot is last. The ones before it are from earlier captures and crops.
+    /// From the oldest to the newest, with each crop after the shot it was cut from.
     shots: Vec<Shot> = []
+    /// Which of the shots is open.
+    current: u64 = 0
+    /// Images that the window can free.
+    unused: Vec<ui.ImageId> = []
     /// The current shot as the window knows it, and whether it still has to be uploaded.
     picture: ui.ImageId = ui.ImageId.none()
     is_stale: bool = false
@@ -53,6 +93,7 @@ pub struct State {
 pub enum Msg {
     Ask(Request)
     Pick(Tool)
+    Open(u64)
     Paint(u64)
     Down(ui.canvas.Pt)
     Drag(ui.canvas.Pt)
@@ -63,14 +104,29 @@ pub enum Msg {
     Undo
 }
 
-pub fn State.shot(s: State) -> Option<view Shot> {
-    if s.shots.is_empty() { .None } else { s.shots.get_view(s.shots.len() - 1) }
+pub fn State.shot(s: State) -> Option<view Shot> { s.shots.get_view(s.current) }
+
+/// Opens a new capture.
+pub fn State.add_shot(mut s: State, move next: Shot) { s.insert_shot(s.shots.len(), move next) }
+
+/// Opens a crop of the current shot, and keeps that right before it for Undo.
+pub fn State.add_crop(mut s: State, move next: Shot) { s.insert_shot(s.current + 1, move next) }
+
+fn State.insert_shot(mut s: State, at: u64, move next: Shot) {
+    s.shots.insert(at, move next) catch { std.NotFound => return }
+    s.current = at
+    s.is_stale = true
+    if s.shots.len() <= MAX_SHOTS { return }
+    // The oldest goes, but not while it is what the new one was cut from.
+    let oldest: u64 = if at == 1 { 2 } else { 0 }
+    if s.shots.try_remove(oldest) is .Some(old) { s.unused.push(old.thumb) }
+    if oldest < at { s.current -= 1 }
 }
 
-/// Shows a new shot and keeps the old one for Undo.
-pub fn State.add_shot(mut s: State, move next: Shot) {
-    if s.shots.len() == MAX_SHOTS { let _ = s.shots.try_remove(0) }
-    s.shots.push(move next)
+/// Opens one of the shots.
+fn State.open(mut s: State, i: u64) {
+    if i >= s.shots.len() || i == s.current { return }
+    s.current = i
     s.is_stale = true
 }
 
@@ -81,26 +137,21 @@ pub fn State.commit(mut s: State) {
     if mark.tool is .Crop {
         s.request = .Some(.Crop(mark.bounds()))
     } else {
-        s.shots[s.shots.len() - 1].marks.push(move mark)
+        s.shots[s.current].marks.push(move mark)
     }
 }
 
+/// Takes back the draft or the last mark. A shot without any leads back to the one before it.
 pub fn State.undo(mut s: State) {
     if s.draft is .Some(_) { s.draft = .None; return }
-    if s.shots.is_empty() { return }
-    let last = s.shots.len() - 1
-    let marks = s.shots[last].marks.len()
-    if marks > 0 {
-        s.shots[last].marks.truncate(marks - 1)
-    } else if last > 0 {
-        s.shots.truncate(last)
-        s.is_stale = true
-    }
+    let .Some(shot) = s.shot() else { return }
+    let marks = shot.marks.len()
+    if marks > 0 { s.shots[s.current].marks.truncate(marks - 1) } else if s.current > 0 { s.open(s.current - 1) }
 }
 
 pub fn State.can_undo(s: State) -> bool {
     let has_marks = match s.shot() { .Some(shot) => !shot.marks.is_empty(), .None => false }
-    s.draft is .Some(_) || has_marks || s.shots.len() > 1
+    s.draft is .Some(_) || has_marks || s.current > 0
 }
 
 /// Moves the end of the draft to `to`. Text stays where it was placed.
@@ -114,7 +165,11 @@ fn State.drag(mut s: State, to: ui.canvas.Pt) {
     s.draft = .Some(move mark)
 }
 
-fn header_height() -> f32 { if std.os.target() is .MacOs { HEADER_HEIGHT + TITLE_BAR_HEIGHT } else { HEADER_HEIGHT } }
+fn typing_id() -> ui.Id {
+    let id = ui.key("root")
+    for name in ["body", "stage", "work", "light", "rim", "place", "typing"] { id = id.child(name) }
+    id
+}
 
 fn color_at(i: u64) -> ui.Color { ui.Color.from_rgb(COLORS[i].0, 1.0) }
 
@@ -129,6 +184,11 @@ pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
             s.commit()
             s.tool = tool
         }
+        .Open(i) => {
+            s.commit()
+            s.notice = ""
+            s.open(i)
+        }
         .Paint(color) => {
             s.color = color
             if std.mem.replace(mut s.draft, .None) is .Some(mark) {
@@ -140,9 +200,10 @@ pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
             s.notice = ""
             if s.shot() is .Some(shot) {
                 let points: Vec<ui.canvas.Pt> = if s.tool is .Pen || s.tool is .Text { [at] } else { [at, at] }
-                let mark = Mark { tool: s.tool, points: move points, color: color_at(s.color), width: line_width(shot.image) }
+                let color = if s.tool is .Crop { rgb(SHUTTER) } else { color_at(s.color) }
+                let mark = Mark { tool: s.tool, points: move points, color, width: line_width(shot.image) }
                 s.draft = .Some(move mark)
-                if s.tool is .Text { cmds.focus(ui.key("root").child("header").child("tools").child("typing")) }
+                if s.tool is .Text { cmds.focus(typing_id()) }
             }
         }
         .Drag(to) => s.drag(to)
@@ -160,41 +221,48 @@ pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
     move cmds
 }
 
-fn toolbar(s: State, mut v: ui.View<Msg>) {
+fn capture_buttons(s: State, mut v: ui.View<Msg>, is_compact: bool) {
+    let is_busy = s.recording is .Some(_)
+    let group = v.style(ui.Style { bg: .Some(rgb(WELL)), radius: 10.0, border_w: 1.0, border: .Some(rgb(HAIRLINE)) })
+    v.row("captures", ui.Box { style: group, w: .Hug, h: .Fixed { pt: 36.0 }, gap: 2.0, align: .Center, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+        for mode in MODES {
+            let (spec, request) = match (mode, s.recording) {
+                (.Record, .Some(seconds)) => (
+                    ButtonSpec { label: "Stop ${clock(seconds)}", icon: .Some(.Stop), look: .Danger }, Request.Stop,
+                )
+                _ => (
+                    ButtonSpec { label: mode.name(), icon: .Some(mode.icon()), icon_ink: if mode.is_recording() { .Some(TALLY) } else { .None }, is_icon_only: is_compact, is_off: is_busy },
+                    Request.Capture(mode),
+                )
+            }
+            push_button(mut v, mode.name(), spec, .Ask(request))
+        }
+    }
+}
+
+fn top_bar(s: State, mut v: ui.View<Msg>) {
     let is_busy = s.recording is .Some(_)
     let is_empty = s.shots.is_empty() || is_busy
-    v.row("actions", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-        for mode in MODES {
-            let (label, style, request) = match (mode, s.recording) {
-                (.Record, .Some(seconds)) => ("Stop ${clock(seconds)}", ui.kit.ButtonStyle { kind: .Danger }, Request.Stop)
-                _ => (mode.name(), ui.kit.ButtonStyle { disabled: is_busy }, Request.Capture(mode))
-            }
-            ui.kit.button(mut v, mode.name(), label, style, .Dark, .Ask(request))
-        }
-        v.space()
-        ui.kit.button(mut v, "undo", "Undo", ui.kit.ButtonStyle { kind: .Ghost, disabled: !s.can_undo() }, .Dark, .Undo)
-        ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { disabled: is_empty }, .Dark, .Ask(.Copy))
-        ui.kit.button(mut v, "save", "Save", ui.kit.ButtonStyle { kind: .Primary, disabled: is_empty }, .Dark, .Ask(.Save))
+    let is_compact = v.vp().w < COMPACT_WIDTH
+    if s.shots.is_empty() && !is_busy {
+        v.text("name", "Snapfang", v.style(text_style(13.5, ui.FACE_SEMIBOLD, INK)))
+    } else {
+        capture_buttons(s, mut v, is_compact)
     }
-    v.row("tools", ui.Box { h: .Fixed { pt: 34.0 }, gap: 16.0, align: .Center }) { mut v =>
-        if !is_empty {
-            let labels: Vec<str> = [tool.1.clone() for tool in TOOLS]
-            let choice: u64 = 0
-            for i in 0..TOOLS.len() { if TOOLS[i].0 == s.tool { choice = i } }
-            ui.kit.segments(mut v, "tool", labels.view_of(), choice, 396.0, .Dark) { i => .Pick(TOOLS[i].0) }
-            v.row("colors", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                for i in 0..COLORS.len() { swatch(mut v, i, i == s.color) }
+    v.row("readout", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        if !s.notice.is_empty() {
+            let pill = v.style(ui.Style { bg: .Some(rgb(RAISED)), radius: 10.0, border_w: 1.0, border: .Some(rgb(EDGE)) })
+            v.row("notice", ui.Box { style: pill, w: .Hug, pad: ui.Insets.xy(12.0, 6.0) }) { mut v =>
+                v.text("text", s.notice, v.style(text_style(12.0, ui.FACE_MEDIUM, INK)))
+                v.describe_live_polite()
             }
-        }
-        if s.draft is .Some(mark) && mark.tool is .Text {
-            let text = v.style(ui.Style {
-                pad: ui.Insets.xy(10.0, 6.0), radius: 6.0, border_w: 1.0,
-                border: .Some(ui.Theme.dark().border), color: .Some(ui.Theme.dark().text),
-            })
-            v.field("typing", "Text to add", mark.text, ui.FieldSpec { style: text }) { move text => .Type(move text) }
-            v.key(.Enter, ui.Mods {}, .Commit)
+        } else if s.shot() is .Some(shot) {
+            v.text("size", "${shot.image.w} × ${shot.image.h}", v.style(text_style(12.0, ui.FACE_MEDIUM, MUTED)))
         }
     }
+    push_button(mut v, "undo", ButtonSpec { label: "Undo", icon: .Some(.Undo), is_icon_only: true, is_off: !s.can_undo() }, .Undo)
+    push_button(mut v, "copy", ButtonSpec { label: "Copy", look: .Raised, is_off: is_empty }, .Ask(.Copy))
+    push_button(mut v, "save", ButtonSpec { label: "Save", look: .Primary, is_off: is_empty }, .Ask(.Save))
 }
 
 /// Seconds as minutes and seconds.
@@ -203,24 +271,22 @@ fn clock(seconds: u64) -> str {
     if rest < 10 { "${seconds / 60}:0$rest" } else { "${seconds / 60}:$rest" }
 }
 
-/// The empty window: what there is to do, and the keys that do it from anywhere.
-fn welcome(s: State, mut v: ui.View<Msg>) {
-    let theme = ui.Theme.dark()
-    let muted = v.style(ui.Style { color: .Some(theme.muted) })
-    let strong = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(theme.text) })
-    v.col("welcome", ui.Box { w: .Hug, h: .Hug, gap: 14.0, align: .Center }) { mut v =>
-        for i in 0..MODES.len() {
-            v.row(MODES[i].name(), ui.Box { w: .Fixed { pt: 420.0 }, h: .Hug, gap: 16.0 }) { mut v =>
-                v.text("does", ABOUT[i], strong)
-                v.space()
-                let trigger = if s.hotkeys.contains(MODES[i]) {
-                    "Ctrl + Shift + ${i + 1}"
-                } else if std.os.target() is .Linux {
-                    "snapfang ${MODES[i].command()}"
-                } else {
-                    "Key taken by another app"
+/// The empty window: a viewfinder with what there is to do, and the keys that do it from anywhere.
+fn launcher(s: State, mut v: ui.View<Msg>) {
+    let grid = ui.Size { w: 520.0, h: CELL_HEIGHT * 2.0 + 3.0 }
+    let deck = ui.Size { w: grid.w + 28.0, h: grid.h + 28.0 }
+    v.col("launcher", ui.Box { h: .Fill, gap: 20.0, align: .Center, justify: .Center }) { mut v =>
+        v.stack("deck", ui.Box.fixed(deck.w, deck.h)) { mut v =>
+            brackets(mut v, deck, rgb(SHUTTER))
+            v.col("inset", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0) }) { mut v =>
+                let lines = v.style(ui.Style { bg: .Some(rgb(HAIRLINE)), radius: 8.0, border_w: 1.0, border: .Some(rgb(HAIRLINE)), clip_children: true })
+                v.col("grid", ui.Box { style: lines, gap: 1.0, pad: ui.Insets.all(1.0) }) { mut v =>
+                    for row in 0..2 {
+                        v.row_ix(row, ui.Box { gap: 1.0 }) { mut v =>
+                            for i in row * 2..row * 2 + 2 { cell(s, mut v, i) }
+                        }
+                    }
                 }
-                v.text("trigger", trigger, muted)
             }
         }
         // Blood cannot register keys on Linux, but every Linux desktop can bind a key to a command.
@@ -229,46 +295,184 @@ fn welcome(s: State, mut v: ui.View<Msg>) {
         } else {
             "The keys work from any app. Closing this window keeps Snapfang in the ${tray_name()}."
         }
-        v.text("tip", tip, muted)
+        // Dots between the words would read as periods.
+        v.row("tip", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(WELL)) }), w: .Hug, pad: ui.Insets.xy(6.0, 2.0) }) { mut v =>
+            v.text("text", tip, v.style(text_style(12.0, ui.FACE_REGULAR, MUTED)))
+        }
+    }
+}
+
+fn cell(s: State, mut v: ui.View<Msg>, i: u64) {
+    let mode = MODES[i]
+    let is_off = s.recording is .Some(_)
+    let style = v.style(ui.Style {
+        bg: .Some(rgb(CHASSIS)), hover_bg: if is_off { .None } else { .Some(rgb(RAISED)) }, opacity: if is_off { 0.4 } else { 1.0 },
+    })
+    v.col_ix(i, ui.Box { style, h: .Fixed { pt: CELL_HEIGHT }, gap: 3.0, pad: ui.Insets.all(18.0) }) { mut v =>
+        v.row("top", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+            draw_icon(mut v, mode.icon(), 22.0, if mode.is_recording() { TALLY } else { INK })
+            v.space()
+            if s.hotkeys.contains(mode) {
+                for cap in ["Ctrl", "Shift", "${i + 1}"] { key_cap(mut v, cap) }
+            } else if std.os.target() is .Linux {
+                key_cap(mut v, "snapfang ${mode.command()}")
+            } else {
+                v.text("taken", "Key taken by another app", v.style(text_style(11.0, ui.FACE_REGULAR, MUTED)))
+            }
+        }
+        v.space()
+        v.text("name", ACTIONS[i].0, v.style(text_style(15.0, ui.FACE_SEMIBOLD, INK)))
+        v.text("about", ABOUT[i], v.style(text_style(12.0, ui.FACE_REGULAR, MUTED)))
+    }
+    if is_off { v.describe(ui.DISABLED, "") } else { v.on_click(.Ask(.Capture(mode))) }
+}
+
+fn key_cap(mut v: ui.View<Msg>, text: str) {
+    let style = v.style(ui.Style { bg: .Some(rgb(WELL)), radius: 5.0, border_w: 1.0, border: .Some(rgb(EDGE)) })
+    v.row(text, ui.Box { style, w: .Hug, pad: ui.Insets.xy(6.0, 3.0) }) { mut v =>
+        v.text("text", text, v.style(text_style(11.0, ui.FACE_MEDIUM, MUTED)))
+    }
+}
+
+/// Every shot in memory, with the newest on top.
+fn filmstrip(s: State, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { bg: .Some(rgb(CHASSIS)) })
+    v.col("filmstrip", ui.Box { style, w: .Fixed { pt: STRIP_WIDTH }, h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets.xy(0.0, 12.0) }) { mut v =>
+        for n in 0..s.shots.len() {
+            let i = s.shots.len() - 1 - n
+            let shot = s.shots[i]
+            let is_current = i == s.current
+            let border = rgb(if is_current { SHUTTER } else { HAIRLINE })
+            let slot = v.style(ui.Style {
+                bg: .Some(rgb(WELL)), radius: 6.0, border_w: if is_current { 2.0 } else { 1.0 }, border: .Some(border),
+                hover_border: .Some(if is_current { border } else { rgb(MUTED) }), clip_children: true,
+            })
+            v.stack_ix(i, ui.Box { style: slot, ..ui.Box.fixed(THUMB_WIDTH, THUMB_HEIGHT) }) { mut v =>
+                let scale = thumb_scale(shot.image)
+                let size = ui.Size { w: shot.image.w.to_f32() * scale, h: shot.image.h.to_f32() * scale }
+                v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    v.stack("thumb", ui.Box.fixed(size.w, size.h)) { mut v =>
+                        paint(mut v, shot.thumb, size, shot.marks.view_of(), scale)
+                    }
+                }
+                v.col("corner", ui.Box { h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(3.0) }) { mut v =>
+                    let badge = v.style(ui.Style { bg: .Some(rgb(WELL)), radius: 3.0 })
+                    v.row("badge", ui.Box { style: badge, w: .Hug, pad: ui.Insets.xy(4.0, 1.0) }) { mut v =>
+                        v.text("number", "${i + 1}", v.style(text_style(9.5, ui.FACE_SEMIBOLD, INK)))
+                    }
+                }
+            }
+            v.on_click(.Open(i))
+            v.describe(if is_current { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            v.describe_label("Shot ${i + 1}")
+        }
     }
 }
 
 fn swatch(mut v: ui.View<Msg>, i: u64, is_picked: bool) {
-    let theme = ui.Theme.dark()
-    let style = v.style(ui.Style {
-        bg: .Some(color_at(i)), radius: 11.0, border_w: if is_picked { 3.0 } else { 1.0 },
-        border: .Some(if is_picked { theme.text } else { theme.border }),
-    })
-    v.button_box(COLORS[i].1, "", .Fixed { pt: 22.0 }, .Fixed { pt: 22.0 }, style, .Paint(i))
+    let ring = v.style(ui.Style { radius: 12.0, border_w: 2.0, border: .Some(if is_picked { rgb(INK) } else { ui.Color.clear() }) })
+    v.row_ix(i, ui.Box { style: ring, align: .Center, justify: .Center, ..ui.Box.fixed(24.0, 24.0) }) { mut v =>
+        // Black needs a rim to show on the dock.
+        let dot = v.style(ui.Style { bg: .Some(color_at(i)), radius: 8.0, border_w: 1.0, border: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 0.3)) })
+        v.rect("dot", ui.Box { style: dot, ..ui.Box.fixed(16.0, 16.0) })
+    }
+    v.on_click(.Paint(i))
     v.describe(if is_picked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
     v.describe_label(COLORS[i].1)
 }
 
-fn stage(s: State, mut v: ui.View<Msg>, shot: Shot) {
-    let (w, h) = (shot.image.w.to_f32(), shot.image.h.to_f32())
-    let window = v.vp()
-    let scale = ((window.w - MARGIN * 2.0) / w).min((window.h - header_height() - FOOTER_HEIGHT - MARGIN) / h).min(1.0).max(0.01)
-    let size = ui.Size { w: w * scale, h: h * scale }
-    let clip = v.style(ui.Style { clip_children: true })
-    v.stack("picture", ui.Box { style: clip, w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h } }) { mut v =>
-        paint(mut v, s.picture, size, shot.marks.view_of(), scale)
-        if s.draft is .Some(mark) {
-            v.stack("draft", ui.Box.fill()) { mut v => paint_mark(mut v, mark, size, scale) }
+/// The tools under the screenshot.
+fn dock(s: State, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style {
+        bg: .Some(rgb(CHASSIS)), radius: 13.0, border_w: 1.0, border: .Some(rgb(EDGE)),
+        shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.4,
+    })
+    v.row("dock", ui.Box { style, w: .Hug, h: .Fixed { pt: 44.0 }, gap: 2.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+        for entry in TOOLS {
+            let is_picked = entry.tool == s.tool
+            let (look, icon_ink) = if is_picked { (Look.Picked, Option<u32>.Some(SHUTTER)) } else { (Look.Plain, Option<u32>.None) }
+            push_button(mut v, entry.name, ButtonSpec { label: entry.name.clone(), icon: .Some(entry.icon), icon_ink, look }, .Pick(entry.tool))
+            v.describe(if is_picked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         }
-    }
-    v.on_input { move e =>
-        let at = ui.canvas.Pt.new((e.x / scale).max(0.0).min(w), (e.y / scale).max(0.0).min(h))
-        match e.kind {
-            .Down { button, .. } => if button is .Left { .Send(.Down(at)) } else { .Pass }
-            .Move => if s.draft is .Some(mark) && !(mark.tool is .Text) { .Send(.Drag(at)) } else { .Pass }
-            .Up { .. } | .Cancel => .Send(.Up)
-            _ => .Pass
+        v.rect("divider", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(EDGE)) }), ..ui.Box.fixed(1.0, 18.0) })
+        // The same width for every tool, so that the tools stay where they are.
+        v.row("colors", ui.Box { w: .Fixed { pt: 168.0 }, gap: 3.0, align: .Center, justify: .Center }) { mut v =>
+            if s.tool is .Redact || s.tool is .Crop {
+                let note = if s.tool is .Redact { "Always solid black" } else { "Drag over what to keep" }
+                v.text("note", note, v.style(text_style(12.0, ui.FACE_REGULAR, MUTED)))
+            } else {
+                for i in 0..COLORS.len() { swatch(mut v, i, i == s.color) }
+            }
         }
     }
 }
 
+/// Text is typed right where it will be, in its own size and color.
+fn typing(mut v: ui.View<Msg>, mark: Mark, size: ui.Size, scale: f32) {
+    let font = ui.Font.sized(mark.width * scale * 6.0, ui.FACE_SEMIBOLD)
+    let width = (v.measure_text(mark.text, font) + 24.0).max(140.0)
+    // Past the right edge the field moves left to stay in sight. The text stays where it was placed.
+    let x = (mark.points[0].x * scale - TYPING_PAD).min(size.w - width).max(0.0)
+    // The hint is fainter than what is typed.
+    let ink = if mark.text.is_empty() { mark.color.with_alpha(0.55) } else { mark.color }
+    place(mut v, x, mark.points[0].y * scale - TYPING_PAD) { mut v =>
+        let style = v.style(ui.Style {
+            pad: ui.Insets.all(TYPING_PAD), radius: 4.0, bg: .Some(ui.Color.clear()), border_w: 1.0, border: .Some(rgb(SHUTTER)),
+            color: .Some(ink), font,
+        })
+        let height = font.size_pt * 1.25 + TYPING_PAD * 2.0
+        v.field("typing", "Text to add", mark.text, ui.FieldSpec { w: .Fixed { pt: width }, h: .Fixed { pt: height }, style }) { move text => .Type(move text) }
+        v.key(.Enter, ui.Mods {}, .Commit)
+    }
+}
+
+/// How large the shot is shown: as large as the space between the bar and the dock, and never up.
+fn shot_scale(s: State, window: ui.Size, img: image.Image) -> f32 {
+    let strip = if s.shots.len() > 1 { STRIP_WIDTH + 1.0 } else { 0.0 }
+    let (w, h) = (window.w - strip - MARGIN * 2.0, window.h - BAR_HEIGHT - 1.0 - MARGIN - DOCK_SPACE)
+    (w / img.w.to_f32()).min(h / img.h.to_f32()).min(1.0).max(0.01)
+}
+
+fn picture(s: State, mut v: ui.View<Msg>, shot: Shot) {
+    let (w, h) = (shot.image.w.to_f32(), shot.image.h.to_f32())
+    let scale = shot_scale(s, v.vp(), shot.image)
+    let size = ui.Size { w: w * scale, h: h * scale }
+    // The rim keeps a black screenshot apart from the window.
+    let rim = v.style(ui.Style { border_w: 1.0, border: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 0.16)), shadow_blur: 28.0, shadow_dy: 10.0, shadow_alpha: 0.5 })
+    v.stack("rim", ui.Box { style: rim, pad: ui.Insets.all(1.0), ..ui.Box.fixed(size.w + 2.0, size.h + 2.0) }) { mut v =>
+        let clip = v.style(ui.Style { clip_children: true })
+        v.stack("picture", ui.Box { style: clip, ..ui.Box.fixed(size.w, size.h) }) { mut v =>
+            paint(mut v, s.picture, size, shot.marks.view_of(), scale)
+            if s.draft is .Some(mark) && !(mark.tool is .Text) {
+                v.stack("draft", ui.Box.fill()) { mut v => paint_mark(mut v, mark, size, scale) }
+            }
+        }
+        v.on_input { move e =>
+            let at = ui.canvas.Pt.new((e.x / scale).max(0.0).min(w), (e.y / scale).max(0.0).min(h))
+            match e.kind {
+                .Down { button, .. } => if button is .Left { .Send(.Down(at)) } else { .Pass }
+                .Move => if s.draft is .Some(mark) && !(mark.tool is .Text) { .Send(.Drag(at)) } else { .Pass }
+                .Up { .. } | .Cancel => .Send(.Up)
+                _ => .Pass
+            }
+        }
+        if s.draft is .Some(mark) && mark.tool is .Text { typing(mut v, mark, size, scale) }
+    }
+}
+
+/// Faint dots behind everything, one dashed line for each row of them.
+fn dots(mut v: ui.View<Msg>, size: ui.Size) {
+    let stroke = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.srgb(255u8, 255u8, 255u8, 0.09), dash_period: DOT_GAP, dash_duty: 1.0 / DOT_GAP, caps: ui.CAP_DASH }
+    v.canvas("dots", size) { mut c, _ =>
+        for i in 1..(size.h / DOT_GAP).to_u64() + 1 {
+            let y = i.to_f32() * DOT_GAP
+            c.line(ui.canvas.Pt.new(DOT_GAP, y), ui.canvas.Pt.new(size.w, y), stroke)
+        }
+    }
+    v.decorative()
+}
+
 pub fn draw(s: State, mut v: ui.View<Msg>) {
-    let theme = ui.Theme.dark()
     // Cmd on macOS, Ctrl elsewhere.
     for mods in [ui.Mods { cmd: true }, ui.Mods { ctrl: true }] {
         v.key(.Char { ch: 122u32 }, mods, .Undo)
@@ -277,23 +481,38 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             v.key(.Char { ch: 115u32 }, mods, .Ask(.Save))
         }
     }
+    // A focused text field takes its letters before these do.
+    if !s.shots.is_empty() { for entry in TOOLS { v.key(.Char { ch: entry.key }, ui.Mods {}, .Pick(entry.tool)) } }
     for i in 0..MODES.len() { v.key(.Hotkey { id: i.to_u32() }, ui.Mods {}, .Ask(.Capture(MODES[i]))) }
     v.key(.Escape, ui.Mods {}, .Discard)
-    v.col("root", ui.Box { style: v.style(ui.Style { bg: .Some(theme.bg) }), w: .Fill, h: .Fill }) { mut v =>
-        let top = header_height() - HEADER_HEIGHT + 10.0
-        let pad = ui.Insets { left: MARGIN, top, right: MARGIN, bottom: 10.0 }
-        v.col("header", ui.Box { h: .Fixed { pt: header_height() }, gap: 8.0, pad }) { mut v =>
-            toolbar(s, mut v)
+    let window = v.vp()
+    let line = v.style(ui.Style { bg: .Some(rgb(HAIRLINE)) })
+    v.col("root", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(WELL)) }), w: .Fill, h: .Fill }) { mut v =>
+        let left: f32 = if std.os.target() is .MacOs { WINDOW_BUTTONS } else { 12.0 }
+        let pad = ui.Insets { left, top: 0.0, right: 12.0, bottom: 0.0 }
+        v.row("bar", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(CHASSIS)) }), h: .Fixed { pt: BAR_HEIGHT }, gap: 8.0, align: .Center, pad }) { mut v =>
+            top_bar(s, mut v)
         }
-        v.col("stage", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            match s.shot() {
-                .Some(shot) => stage(s, mut v, shot)
-                .None => welcome(s, mut v)
+        v.rect("under", ui.Box { style: line, h: .Fixed { pt: 1.0 } })
+        v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if s.shots.len() > 1 {
+                filmstrip(s, mut v)
+                v.rect("beside", ui.Box { style: line, w: .Fixed { pt: 1.0 }, h: .Fill })
             }
-        }
-        v.row("footer", ui.Box { h: .Fixed { pt: FOOTER_HEIGHT }, align: .Center, justify: .Center }) { mut v =>
-            v.text("notice", s.notice, v.style(ui.Style { color: .Some(theme.muted) }))
-            v.describe_live_polite()
+            let cut = v.style(ui.Style { clip_children: true })
+            v.stack("stage", ui.Box { style: cut, w: .Fill, h: .Fill }) { mut v =>
+                dots(mut v, window)
+                match s.shot() {
+                    .Some(shot) => v.col("work", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                        let space = ui.Insets { left: 0.0, top: MARGIN, right: 0.0, bottom: 0.0 }
+                        v.col("light", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: space }) { mut v => picture(s, mut v, shot) }
+                        v.row("below", ui.Box { h: .Fixed { pt: DOCK_SPACE }, align: .Center, justify: .Center }) { mut v =>
+                            if s.recording is .None { dock(s, mut v) }
+                        }
+                    }
+                    .None => launcher(s, mut v)
+                }
+            }
         }
     }
 }

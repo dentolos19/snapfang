@@ -10,6 +10,7 @@ pub enum Tool { Arrow, Box, Pen, Text, Redact, Crop }
 pub struct Mark {
     tool: Tool
     points: Vec<ui.canvas.Pt>
+    /// What a text mark says. A crop shows it before its size.
     text: str = ""
     color: ui.Color
     /// Line width. Text is sized from it too.
@@ -19,6 +20,8 @@ pub struct Mark {
 pub struct Shot {
     image: image.Image
     marks: Vec<Mark> = []
+    /// A small copy of `image` in the window, once it is uploaded.
+    thumb: ui.ImageId = ui.ImageId.none()
 }
 
 /// The box around a mark's points.

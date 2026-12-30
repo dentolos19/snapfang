@@ -5,6 +5,7 @@ namespace snapfang
 struct Picker {
     picture: ui.ImageId = ui.ImageId.none()
     image: ui.Size
+    is_recording: bool = false
     area: Option<Mark> = .None
     is_done: bool = false
 }
@@ -14,7 +15,10 @@ pub enum Pick { Down(ui.canvas.Pt), Drag(ui.canvas.Pt), Up, Cancel }
 
 fn update_picker(mut s: Picker, move msg: Pick, move cmds: ui.Cmds<Pick>) -> ui.Cmds<Pick> {
     match move msg {
-        .Down(at) => s.area = .Some(Mark { tool: .Crop, points: [at, at], color: color_at(0), width: 1.0 })
+        .Down(at) => {
+            let (text, ink) = if s.is_recording { ("REC  ", TALLY) } else { ("", SHUTTER) }
+            s.area = .Some(Mark { tool: .Crop, points: [at, at], text, color: rgb(ink), width: 1.0 })
+        }
         .Drag(to) => if std.mem.replace(mut s.area, .None) is .Some(mark) {
             s.area = .Some(Mark { points: [mark.points[0], to], ..mark })
         }
@@ -37,7 +41,7 @@ fn draw_picker(s: Picker, mut v: ui.View<Pick>) {
             v.stack("area", ui.Box.fill()) { mut v =>
                 match s.area {
                     .Some(mark) => paint_mark(mut v, mark, size, scale)
-                    .None => hint(mut v, size)
+                    .None => hint(mut v, size, s.is_recording)
                 }
             }
         }
@@ -53,13 +57,14 @@ fn draw_picker(s: Picker, mut v: ui.View<Pick>) {
     }
 }
 
-fn hint(mut v: ui.View<Pick>, size: ui.Size) {
+fn hint(mut v: ui.View<Pick>, size: ui.Size, is_recording: bool) {
     let shade = v.style(ui.Style { bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.35)) })
     v.col("hint", ui.Box { style: shade, w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, align: .Center, justify: .Center }) { mut v =>
-        let label = v.style(ui.Style { bg: .Some(ui.Theme.dark().bg), radius: 8.0 })
-        let text = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(ui.Theme.dark().text) })
-        v.row("label", ui.Box { style: label, w: .Hug, h: .Hug, pad: ui.Insets.xy(16.0, 10.0) }) { mut v =>
-            v.text("text", "Drag to select. Press Escape to cancel.", text)
+        let (icon, ink, verb) = if is_recording { (Icon.RecordRegion, TALLY, "record") } else { (Icon.Region, SHUTTER, "capture") }
+        let label = v.style(ui.Style { bg: .Some(rgb(CHASSIS)), radius: 22.0, border_w: 1.0, border: .Some(rgb(EDGE)) })
+        v.row("label", ui.Box { style: label, w: .Hug, h: .Fixed { pt: 44.0 }, gap: 10.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+            draw_icon(mut v, icon, 16.0, ink)
+            v.text("text", "Drag over the part to $verb. Press Escape to cancel.", v.style(text_style(14.0, ui.FACE_MEDIUM, INK)))
         }
     }
 }
@@ -98,13 +103,13 @@ fn points_per_pixel(img: ui.Size, view: ui.Size, display: Option<ui.DisplayMetri
 }
 
 /// Lets the user drag over `img` and returns the part, or none when they cancel.
-pub fn pick(img: image.Image, display: Option<ui.DisplayMetrics>) -> Option<Selection> needs { ui.WindowHost } {
+pub fn pick(img: image.Image, display: Option<ui.DisplayMetrics>, is_recording: bool) -> Option<Selection> needs { ui.WindowHost } {
     let frame = match display { .Some(d) => d.frame_rect(), .None => ui.Rect.new(0.0, 0.0, 1280.0, 800.0) }
     let window = open_overlay(frame)
     defer window.close()
     let size = ui.Size { w: img.w.to_f32(), h: img.h.to_f32() }
     let picture = window.upload_image(img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
-    let s = Picker { picture, image: size }
+    let s = Picker { picture, image: size, is_recording }
     let scene = ui.Scene.new<Pick>(frame.w, frame.h)
     let is_shown = false
     while !s.is_done {

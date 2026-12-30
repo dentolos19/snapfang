@@ -78,7 +78,7 @@ fn capture_shot(mut s: State, mode: Mode, display: Option<ui.DisplayMetrics>) ->
     try {
         let img = capture(display_area(display)?)?
         if mode is .Screen { s.add_shot(Shot { image: move img }); return .None }
-        let .Some(part) = pick(img, display) else { return .None }
+        let .Some(part) = pick(img, display, mode is .RecordRegion) else { return .None }
         if mode is .RecordRegion { return .Some(part) }
         if crop(img, part.pixels) is .Some(cut) { s.add_shot(Shot { image: move cut }) }
     } catch {
@@ -135,7 +135,7 @@ fn record_screen(
 fn crop_shot(mut s: State, area: ui.Rect) needs { ui.WindowHost } {
     let .Some(shot) = s.shot() else { return }
     try {
-        if crop(render(shot)?, area) is .Some(img) { s.add_shot(Shot { image: move img }) }
+        if crop(render(shot)?, area) is .Some(img) { s.add_crop(Shot { image: move img }) }
     } catch { Failed { message } => s.notice = message }
 }
 
@@ -159,12 +159,31 @@ fn export(mut s: State, is_copy: bool)
     }
 }
 
+/// Gives the window the current shot and the small copies, and frees what it no longer shows.
+fn upload_pictures(mut window: ui.Window, mut s: State) needs { ui.WindowHost } {
+    s.is_stale = false
+    for id in s.unused { window.release_image(id) }
+    s.unused = []
+    for i in 0..s.shots.len() {
+        if !s.shots[i].thumb.is_none() { continue }
+        // Too large to scale down: its number in the filmstrip still opens it.
+        let small = thumbnail(s.shots[i].image) catch { image.Error.PixelLimit { .. } | image.Error.Unsupported | image.Error.Malformed => continue }
+        s.shots[i].thumb = window.upload_image(small.pixels.view_of(), small.w.to_u64(), small.h.to_u64())
+    }
+    let .Some(shot) = s.shot() else { return }
+    let picture = window.upload_image(shot.image.pixels.view_of(), shot.image.w.to_u64(), shot.image.h.to_u64())
+    window.release_image(s.picture)
+    s.picture = picture
+}
+
 fn run(start: Request)
     needs { TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WaylandHost, ui.WindowHost, ui.desktop.Host }
 {
     let s = State { is_visible: start is .Show }
     if !s.is_visible { s.request = .Some(start) }
-    let window = ui.Window.open(1080.0, 740.0, "Snapfang", .Dark, .Standard { start_hidden: !s.is_visible, min_w_pt: 760.0, min_h_pt: 420.0 })
+    let window = ui.Window.open(1080.0, 740.0, "Snapfang", .Dark, .Standard {
+        start_hidden: !s.is_visible, unified_toolbar: true, min_w_pt: 760.0, min_h_pt: 440.0,
+    })
     defer window.close()
     if !window.is_open() { return }
     TraySys.open()
@@ -175,12 +194,7 @@ fn run(start: Request)
     }
     let scene = ui.Scene.new<Msg>(1080.0, 740.0)
     loop {
-        if s.is_stale && s.shot() is .Some(shot) {
-            window.release_image(s.picture)
-            s.picture = window.upload_image(shot.image.pixels.view_of(), shot.image.w.to_u64(), shot.image.h.to_u64())
-            s.is_stale = false
-            scene.invalidate()
-        }
+        if s.is_stale { upload_pictures(mut window, mut s); scene.invalidate() }
         if s.request is .None && !step(mut window, mut scene, mut s) { return }
         let .Some(request) = s.request else { continue }
         s.request = .None

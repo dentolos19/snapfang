@@ -13,6 +13,7 @@ It is written in [Blood](https://github.com/anomalyco/blood) and uses the captur
 - **Tray Icon**: Starts every action and stops a recording from the menu bar or system tray. Closing the window keeps Snapfang there.
 - **Recording Controls**: A small floating window with the time and a Stop button that does not show up in the video.
 - **Annotation**: Arrows, boxes, pen, text, solid redaction, and crop, with undo.
+- **Filmstrip**: Keeps the last eight screenshots open, so you can go back to one.
 - **Output**: Copies a screenshot to the clipboard, or saves everything to `Pictures/Snapfang`.
 
 ## Shortcuts
@@ -25,6 +26,8 @@ It is written in [Blood](https://github.com/anomalyco/blood) and uses the captur
 | Record Region | `Ctrl + Shift + 4` | `snapfang record-region` |
 
 The keys work while Snapfang is open or in the tray. On Linux, bind your own keys to the commands in the system settings. The key or command of either recording also stops the one that runs.
+
+In the window, press `A`, `B`, `P`, `T`, `R`, or `C` for Arrow, Box, Pen, Text, Redact, or Crop.
 
 ## Tech Stack
 

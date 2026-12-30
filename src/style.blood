@@ -1,0 +1,93 @@
+/// The colors and small parts that every window shares.
+namespace snapfang
+
+/// Behind the screenshot, the bars around it, and what sits on them. Each is `0xRRGGBB`.
+const WELL: u32 = 0x0f1012u32
+const CHASSIS: u32 = 0x17181bu32
+const RAISED: u32 = 0x222429u32
+const HOVERED: u32 = 0x2a2d34u32
+const HAIRLINE: u32 = 0x2e3138u32
+const EDGE: u32 = 0x3e424cu32
+const INK: u32 = 0xf2f3f5u32
+const MUTED: u32 = 0x8e939eu32
+/// Only for what is chosen or saved.
+const SHUTTER: u32 = 0xf06424u32
+/// Only for recording.
+const TALLY: u32 = 0xdb332fu32
+
+fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+
+fn text_style(size: f32, face: u8, ink: u32) -> ui.Style {
+    ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(ink)) }
+}
+
+@derive(Copy, Eq)
+enum Look { Plain, Raised, Primary, Danger, Picked }
+
+struct ButtonSpec {
+    label: str
+    icon: Option<Icon> = .None
+    /// Screen readers still say the label.
+    is_icon_only: bool = false
+    /// The color of the icon, when it is not the one of the label.
+    icon_ink: Option<u32> = .None
+    look: Look = .Plain
+    is_off: bool = false
+    radius: f32 = 8.0
+}
+
+/// The bars, lit by some orange.
+fn glow(amount: f32) -> ui.Color { ui.Color.over_srgb(rgb(CHASSIS), rgb(SHUTTER), amount) }
+
+fn push_button<Msg>(mut v: ui.View<Msg>, key: str, spec: ButtonSpec, move msg: Msg) {
+    let clear = ui.Color.clear()
+    // A faded orange would still draw the eye.
+    let look: Look = if spec.is_off && spec.look is .Primary { .Raised } else { spec.look }
+    let (bg, hover, ink, border) = match look {
+        .Plain => (clear, rgb(RAISED), INK, clear)
+        .Raised => (rgb(RAISED), rgb(HOVERED), INK, rgb(HAIRLINE))
+        // White on this orange is too faint to read.
+        .Primary => (rgb(SHUTTER), rgb(0xff7638u32), WELL, clear)
+        .Danger => (rgb(TALLY), rgb(0xc62a26u32), 0xffffffu32, clear)
+        .Picked => (glow(0.16), glow(0.22), 0xffb08au32, glow(0.45))
+    }
+    let style = v.style(ui.Style {
+        bg: .Some(bg), hover_bg: if spec.is_off { .None } else { .Some(hover) }, radius: spec.radius,
+        border_w: 1.0, border: .Some(border), opacity: if spec.is_off { 0.4 } else { 1.0 },
+    })
+    let pad = ui.Insets.xy(if spec.is_icon_only { 8.0 } else { 10.0 }, 0.0)
+    v.row(key, ui.Box { style, w: .Hug, h: .Fixed { pt: 32.0 }, gap: 6.0, align: .Center, pad }) { mut v =>
+        if spec.icon is .Some(icon) { draw_icon(mut v, icon, 14.0, spec.icon_ink ?? ink) }
+        if !spec.is_icon_only { v.text("label", spec.label, v.style(text_style(12.5, ui.FACE_MEDIUM, ink))) }
+    }
+    v.describe_label(spec.label)
+    if spec.is_off { v.describe(ui.DISABLED, "") } else { v.on_click(move msg) }
+}
+
+/// The four corners of a viewfinder around `size`, like the tray icon.
+fn brackets<Msg>(mut v: ui.View<Msg>, size: ui.Size, ink: ui.Color) {
+    let arm = (size.w / 3.0).min(size.h / 3.0).min(16.0)
+    let stroke = ui.canvas.StrokeStyle { width: 3.0, ink, caps: ui.CAP_ROUND }
+    v.canvas("brackets", size) { mut c, _ =>
+        for (x, dx) in [(0.0f32, arm), (size.w, -arm)] {
+            for (y, dy) in [(0.0f32, arm), (size.h, -arm)] {
+                let corner = ui.canvas.Pt.new(x, y)
+                c.line(corner, ui.canvas.Pt.new(x + dx, y), stroke)
+                c.line(corner, ui.canvas.Pt.new(x, y + dy), stroke)
+            }
+        }
+    }
+    v.decorative()
+}
+
+/// A small label over a picture, readable on anything.
+fn tag<Msg>(mut v: ui.View<Msg>, key: str, text: str, border: ui.Color) {
+    let style = v.style(ui.Style { bg: .Some(rgb(CHASSIS)), radius: 7.0, border_w: 1.0, border: .Some(border) })
+    v.row(key, ui.Box { style, w: .Hug, h: .Fixed { pt: TAG_HEIGHT }, align: .Center, pad: ui.Insets.xy(TAG_PAD, 0.0) }) { mut v =>
+        v.text("text", text, v.style(text_style(TAG_FONT, ui.FACE_MEDIUM, INK)))
+    }
+}
+
+const TAG_HEIGHT: f32 = 26.0
+const TAG_PAD: f32 = 10.0
+const TAG_FONT: f32 = 12.0

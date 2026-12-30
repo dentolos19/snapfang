@@ -51,10 +51,11 @@ fn paint_mark<Msg>(mut v: ui.View<Msg>, m: Mark, size: ui.Size, scale: f32) {
                 }
             }
         }
-        .Text => place(mut v, box.x, box.y) { mut v =>
+        // In the filmstrip text is too small to draw.
+        .Text => if width >= 0.5 { place(mut v, box.x, box.y) { mut v =>
             let id = v.style(ui.Style { font: ui.Font.sized(width * 6.0, ui.FACE_SEMIBOLD), color: .Some(m.color) })
             v.text("text", m.text, id)
-        }
+        } }
         // A solid box, because blurred or pixelated text can be recovered.
         .Redact => paint_box(mut v, box, ui.Style { bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 1.0)) })
         .Crop => {
@@ -68,8 +69,21 @@ fn paint_mark<Msg>(mut v: ui.View<Msg>, m: Mark, size: ui.Size, scale: f32) {
             v.stack("right", ui.Box.fill()) { mut v =>
                 paint_box(mut v, ui.Rect.new(box.right(), box.y, size.w - box.right(), box.h), shade)
             }
-            let white = ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
-            paint_box(mut v, box, ui.Style { border_w: 1.0, border: .Some(white) })
+            v.stack("edge", ui.Box.fill()) { mut v =>
+                paint_box(mut v, box, ui.Style { border_w: 1.0, border: .Some(m.color) })
+            }
+            v.stack("corners", ui.Box.fill()) { mut v =>
+                place(mut v, box.x, box.y) { mut v => brackets(mut v, ui.Size { w: box.w, h: box.h }, m.color) }
+            }
+            // The same rounding as `crop`, so the label is the size of the result.
+            let (w, h) = (r.right().round() - r.x.round(), r.bottom().round() - r.y.round())
+            let label = "${m.text}${w.to_u64()} × ${h.to_u64()}"
+            let label_w = v.measure_text(label, ui.Font.sized(TAG_FONT, ui.FACE_MEDIUM)) + TAG_PAD * 2.0
+            // Above the selection, or inside it when it touches the top.
+            let y = if box.y >= TAG_HEIGHT + 8.0 { box.y - TAG_HEIGHT - 8.0 } else { box.y + 8.0 }
+            v.stack("size", ui.Box.fill()) { mut v =>
+                place(mut v, box.x.min(size.w - label_w).max(0.0), y) { mut v => tag(mut v, "tag", label, m.color) }
+            }
         }
     }
 }

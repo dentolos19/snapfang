@@ -13,7 +13,7 @@ People who explain things with pictures and short videos, and who switch between
 - **Four Actions**: Region, Screen, Record, and Record Region. Each has a button, a line in the tray menu, a key that works from any app, and a command.
 - **Always in Reach**: The app stays in the tray when its window closes. A recording stops from the tray, the floating controls, the key, or the command.
 - **Full Quality**: Screenshots keep every pixel of the display. Videos keep its resolution, at up to 60 frames per second.
-- **Annotation**: Arrow, box, pen, text, redact, and crop in six colors. Undo also brings back the last captures.
+- **Annotation**: Arrow, box, pen, text, redact, and crop in six colors. The last eight screenshots stay open until the app quits.
 - **One Place for Files**: Everything is saved to `Pictures/Snapfang` with the date and time as its name.
 
 ## Scope

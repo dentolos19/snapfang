@@ -1,19 +1,20 @@
 # Design System
 
-One dark window that looks the same on every system, built from Blood's own `ui.kit` components.
+A camera viewfinder in a dark room. The screenshot is the only bright thing in the window, and the controls stay quiet around it. It looks the same on every system.
 
 ## Layout
 
-- **Top Row**: The four captures on the left. Undo, Copy, and Save on the right.
-- **Second Row**: Annotation tools and colors, only when there is a screenshot.
-- **Middle**: The screenshot, scaled down to fit and never up. When there is none, the four actions and their keys.
-- **Bottom**: One line that says what just happened.
+- **Bar**: The four captures on the left, the size of the screenshot or the last message in the middle, and Undo, Copy, and Save on the right. In narrow windows the captures show only their icons.
+- **Stage**: The screenshot on a dotted background, scaled down to fit and never up.
+- **Launcher**: Fills the stage when there is no screenshot, with one cell for each action, what it does, and its key.
+- **Filmstrip**: The last eight screenshots on the left, newest first. It appears with the second one, and a click opens one again.
+- **Dock**: Annotation tools and colors, floating below the screenshot. The first letter of a tool picks it.
 
-macOS draws its window buttons over the content, so the top row starts 28 points lower there.
+macOS draws its window buttons over the bar, so the bar is 52 points high and its content starts to the right of them there.
 
 ## Region Picker
 
-A frozen picture of the display covers the whole display. Dragging lights up the selection and darkens the rest. Escape cancels. A click without a drag does nothing.
+A frozen picture of the display covers the whole display. Dragging lights up the selection between corner brackets and darkens the rest. The brackets are orange for a screenshot and red for a recording. Escape cancels. A click without a drag does nothing.
 
 ## Tray
 
@@ -22,18 +23,25 @@ A frozen picture of the display covers the whole display. Dragging lights up the
 
 ## Recording Controls
 
-A small window with a red dot, the elapsed time, and Stop. It sits at the bottom middle of the display, or at the top middle when the bottom would be recorded and the system cannot hide it. It never takes the keyboard from the app in front.
+A small capsule with a red dot, the elapsed time, and Stop. It sits at the bottom middle of the display, or at the top middle when the bottom would be recorded and the system cannot hide it. It never takes the keyboard from the app in front.
 
 ## Behavior
 
 - The window hides before a capture and returns with the result.
 - While recording, Record becomes a red Stop button with the elapsed time, and the other buttons are off.
+- Undo removes the last mark. On a screenshot without marks it opens the one before it, and it never deletes a screenshot.
 - The window also hides while recording, unless nothing else can stop it.
 - Closing the window leaves the app in the tray. Without a tray it quits.
 
 ## Colors
 
-`ui.Theme.dark()` provides every interface color. Annotation colors are in `COLORS` in [`editor.blood`](src/editor.blood). Each one has a name for screen readers.
+The interface colors are in [`style.blood`](src/style.blood), and the icons are in [`icons.blood`](src/icons.blood).
+
+- **Orange**: What is selected, and Save. It carries dark text, because white is too faint on it.
+- **Red**: Recording only.
+- **Grays**: Everything else.
+
+Annotation colors are in `COLORS` in [`editor.blood`](src/editor.blood). Each one has a name for screen readers.
 
 ## Writing
 

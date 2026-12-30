@@ -101,8 +101,9 @@ test "dragging on the picture draws, crops, and undoes" {
         let window = ui.Window.open(1080.0, 740.0, "", .Dark, ui.SurfaceMode.Headless {})
         let scene = ui.Scene.new<Msg>(1080.0, 740.0)
         frame(mut scene, mut window, s)
-        // The picture is centered below the header at its own size.
-        let (left, top) = (340.0f32, header_height() + (740.0 - header_height() - 32.0 - 300.0) / 2.0)
+        // The picture is centered between the bar and the dock at its own size.
+        let top = BAR_HEIGHT + 1.0 + MARGIN + (740.0 - BAR_HEIGHT - 1.0 - MARGIN - DOCK_SPACE - 300.0) / 2.0
+        let left = 340.0f32
         for tool in [Tool.Arrow, Tool.Crop] {
             s.tool = tool
             scene.invalidate()
@@ -117,12 +118,13 @@ test "dragging on the picture draws, crops, and undoes" {
         assert s.request is .Some(.Crop(area)) && area == ui.Rect.new(50.0, 40.0, 100.0, 100.0)
 
         crop_shot(mut s, ui.Rect.new(50.0, 40.0, 100.0, 100.0))
-        assert s.shots.len() == 2 && s.shots[1].image.w == 100u32 && s.shots[1].marks.is_empty()
+        assert s.shots.len() == 2 && s.shots[1].image.w == 100u32 && s.shots[1].marks.is_empty() && s.current == 1
+        // Undo leads back to what was cropped, and the crop stays in the filmstrip.
         s.undo()
-        assert s.shots.len() == 1 && s.shots[0].marks.len() == 1
+        assert s.shots.len() == 2 && s.current == 0 && s.shots[0].marks.len() == 1
         s.undo()
         s.undo()
-        assert s.shots.len() == 1 && s.shots[0].marks.is_empty() && !s.can_undo()
+        assert s.current == 0 && s.shots[0].marks.is_empty() && !s.can_undo()
         window.close()
     }
 }
@@ -141,13 +143,85 @@ test "clicking with the text tool opens a focused field that types onto the pict
         assert s.draft is .Some(_)
         frame(mut scene, mut window, s)
         scene.input_with(mut s, .Commit { text: "Hi" }, draw, update)
+        // Letters go into the field, and not to the tools they pick.
+        scene.input_with(mut s, .Key { key: .Char { ch: 98u32 }, mods: ui.Mods {} }, draw, update)
+        assert s.tool is .Text && s.draft is .Some(_)
         frame(mut scene, mut window, s)
         scene.input_with(mut s, .Key { key: .Enter, mods: ui.Mods {} }, draw, update)
         assert s.draft is .None
         assert s.shots[0].marks.len() == 1
-        assert s.shots[0].marks[0].text == "Hi"
+        assert s.shots[0].marks[0].text == "Hib"
         window.close()
     }
+}
+
+test "the oldest shot makes room, but not for a crop of itself" {
+    let s = State {}
+    for i in 0..MAX_SHOTS + 1 { s.add_shot(Shot { image: sample(10 + i, 10) }) }
+    assert s.shots.len() == MAX_SHOTS && s.current == MAX_SHOTS - 1 && s.unused.len() == 1
+    assert s.shots[0].image.w == 11u32
+    s.open(0)
+    s.add_crop(Shot { image: sample(5, 5) })
+    assert s.shots.len() == MAX_SHOTS && s.current == 1
+    assert [shot.image.w for shot in s.shots] == [11u32, 5u32, 13u32, 14u32, 15u32, 16u32, 17u32, 18u32]
+    s.open(3)
+    s.add_crop(Shot { image: sample(6, 6) })
+    assert s.current == 3 && s.shots[3].image.w == 6u32 && s.shots[2].image.w == 14u32
+    s.open(MAX_SHOTS)
+    assert s.current == 3
+}
+
+test "a letter picks its tool once there is a screenshot" {
+    provide { ui.WindowHost } {
+        let s = State {}
+        let window = ui.Window.open(1080.0, 740.0, "", .Dark, ui.SurfaceMode.Headless {})
+        let scene = ui.Scene.new<Msg>(1080.0, 740.0)
+        frame(mut scene, mut window, s)
+        scene.input_with(mut s, .Key { key: .Char { ch: 112u32 }, mods: ui.Mods {} }, draw, update)
+        assert s.tool is .Arrow
+        s.add_shot(Shot { image: sample(400, 300) })
+        for entry in TOOLS {
+            scene.invalidate()
+            frame(mut scene, mut window, s)
+            scene.input_with(mut s, .Key { key: .Char { ch: entry.key }, mods: ui.Mods {} }, draw, update)
+            assert s.tool == entry.tool
+        }
+        window.close()
+    }
+}
+
+test "the launcher starts each mode, and the filmstrip opens each shot" {
+    provide { ui.WindowHost } {
+        let s = State {}
+        let window = ui.Window.open(1080.0, 740.0, "", .Dark, ui.SurfaceMode.Headless {})
+        let scene = ui.Scene.new<Msg>(1080.0, 740.0)
+        frame(mut scene, mut window, s)
+        for i in 0..MODES.len() {
+            let (x, y) = (if i % 2 == 0 { 400.0f32 } else { 680.0f32 }, if i < 2 { 330.0f32 } else { 450.0f32 })
+            scene.input_with(mut s, .Down { x, y }, draw, update)
+            scene.input_with(mut s, .Up { x, y }, draw, update)
+            assert s.request is .Some(.Capture(mode)) && mode == MODES[i]
+        }
+        for _ in 0..3 { s.add_shot(Shot { image: sample(400, 300) }) }
+        scene.invalidate()
+        frame(mut scene, mut window, s)
+        // The newest is on top.
+        for (y, shot) in [(80.0f32, 2u64), (125.0f32, 1u64), (170.0f32, 0u64)] {
+            scene.input_with(mut s, .Down { x: 36.0, y }, draw, update)
+            scene.input_with(mut s, .Up { x: 36.0, y }, draw, update)
+            assert s.current == shot
+            frame(mut scene, mut window, s)
+        }
+        window.close()
+    }
+}
+
+test "a small copy fits the filmstrip and keeps its shape" {
+    let wide = thumbnail(sample(1000, 100))?
+    assert wide.w == 104u32 && wide.h == 10u32
+    let tiny = thumbnail(sample(3, 900))?
+    assert tiny.w == 1u32 && tiny.h == 74u32
+    assert thumbnail(sample(20, 10))?.w == 20u32
 }
 
 test "text is kept only when something was typed" {

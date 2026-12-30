@@ -1,7 +1,7 @@
 /// The floating window that shows how long a recording has run and stops it.
 namespace snapfang
 
-const CONTROLS_WIDTH: f32 = 164.0
+const CONTROLS_WIDTH: f32 = 196.0
 const CONTROLS_HEIGHT: f32 = 48.0
 const CONTROLS_MARGIN: f32 = 24.0
 
@@ -52,15 +52,12 @@ fn open_controls(display: Option<ui.DisplayMetrics>, part: Option<Selection>) ->
 }
 
 fn draw_controls(s: State, mut v: ui.View<Msg>) {
-    let theme = ui.Theme.dark()
-    let pill = v.style(ui.Style { bg: .Some(theme.bg), radius: 12.0, border_w: 1.0, border: .Some(theme.border) })
-    let time = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(theme.text) })
-    let dot = v.style(ui.Style { bg: .Some(color_at(0)), radius: 5.0 })
-    let pad = ui.Insets { left: 16.0, top: 0.0, right: 8.0, bottom: 0.0 }
-    v.row("controls", ui.Box { style: pill, w: .Fill, h: .Fill, gap: 8.0, align: .Center, pad }) { mut v =>
-        v.col("dot", ui.Box { style: dot, w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 } }) { mut _v => }
-        v.text("time", clock(s.recording ?? 0), time)
+    let pill = v.style(ui.Style { bg: .Some(rgb(CHASSIS)), radius: CONTROLS_HEIGHT / 2.0, border_w: 1.0, border: .Some(rgb(EDGE)) })
+    let pad = ui.Insets { left: 18.0, top: 0.0, right: 8.0, bottom: 0.0 }
+    v.row("controls", ui.Box { style: pill, w: .Fill, h: .Fill, gap: 10.0, align: .Center, pad }) { mut v =>
+        draw_icon(mut v, .Record, 18.0, TALLY)
+        v.text("time", clock(s.recording ?? 0), v.style(text_style(15.0, ui.FACE_SEMIBOLD, INK)))
         v.space()
-        ui.kit.button(mut v, "stop", "Stop", ui.kit.ButtonStyle { kind: .Danger }, .Dark, .Ask(.Stop))
+        push_button(mut v, "stop", ButtonSpec { label: "Stop", icon: .Some(.Stop), look: .Danger, radius: 16.0 }, .Ask(.Stop))
     }
 }
