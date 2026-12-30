@@ -9,10 +9,6 @@ const HIDE_DELAY_MS: i64 = 250
 /// How long a handle of the trim rests before its frame is read.
 const FRAME_DELAY_MS: u64 = 120
 
-/// Ctrl + Shift + 1, 2, 3, and 4 as each system numbers its keys, in the order of `MODES`.
-const MAC_KEYS: [u32; 4] = [18u32, 19u32, 20u32, 21u32]
-const WINDOWS_KEYS: [u32; 4] = [0x31u32, 0x32u32, 0x33u32, 0x34u32]
-
 fn parse_mode(name: str) -> Option<Mode> {
     for mode in MODES {
         if name == mode.command() { return .Some(mode) }
@@ -20,9 +16,9 @@ fn parse_mode(name: str) -> Option<Mode> {
     .None
 }
 
-/// What the user did to a window: nothing, open the app again, close the window, or quit the app.
+/// What the user did to a window: nothing special, press a key or leave the window, open the app again, close the window, or quit the app.
 @derive(Copy)
-enum Turn { Going, Reopened, Closed, Quit }
+enum Turn { Going, Did(ui.engine.HostEvent), Reopened, Closed, Quit }
 
 /// Runs a window once: draws what changed, then waits up to `wait_ms` for input and handles it.
 fn turn<S, Msg: std.Clone + std.Storable>(
@@ -39,11 +35,13 @@ fn turn<S, Msg: std.Clone + std.Storable>(
     let into = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 16)
     let is_open = window.poll_inputs_with(wait_ms, mut into, mut scene, mut s, ui.OutlineText { advance: 8.5 }, draw, update)
     let is_reopened = false
+    let done: Option<ui.engine.HostEvent> = .None
     for i in 0..events.len() {
         if events[i].kind == ui.engine.EV_QUIT && (events[i].mods & ui.QUIT_APP) != 0u32 { return .Quit }
         if events[i].kind == ui.EV_REOPEN { is_reopened = true }
+        if events[i].kind == ui.engine.EV_KEY || events[i].kind == ui.engine.EV_BLUR { done = .Some(events[i]) }
     }
-    if !is_open { .Closed } else if is_reopened { .Reopened } else { .Going }
+    if !is_open { .Closed } else if is_reopened { .Reopened } else if done is .Some(event) { .Did(event) } else { .Going }
 }
 
 fn show(mut window: ui.Window, mut s: State) needs { ui.WindowHost } {
@@ -57,6 +55,7 @@ fn retreat(mut window: ui.Window, mut s: State) needs { ui.WindowHost } {
     window.set_visible(false)
     let _ = window.set_dock_icon_visible(false)
     s.is_visible = false
+    s.close_settings()
 }
 
 /// Runs the main window and the tray once. Returns whether the app goes on.
@@ -65,6 +64,12 @@ fn step(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State) -> bool n
     let wait_ms: u64 = if s.is_visible || s.recording is .Some(_) { 12 } else { 100 }
     match turn(mut window, wait_ms, mut scene, mut s, draw, update) {
         .Going => {}
+        .Did(event) => if s.learning is .Some(_) {
+            // From another app, the keys have to work again.
+            if event.kind == ui.engine.EV_BLUR { s.learning = .None }
+            if pressed_keys(std.os.target(), event) is .Some(keys) { s.learn(move keys) }
+            scene.invalidate()
+        }
         .Reopened => s.request = .Some(.Show)
         .Closed => if has_tray() { retreat(mut window, mut s) } else { return false }
         .Quit => return false
@@ -190,23 +195,40 @@ fn crop_shot(mut s: State, area: ui.Rect) needs { ui.WindowHost } {
     } catch { Failed { message } => s.notice = message }
 }
 
-fn export(mut s: State, is_copy: bool)
+/// Copies or saves the current screenshot. Returns whether that worked.
+fn export(mut s: State, is_copy: bool) -> bool
     needs { TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost }
 {
-    let .Some(shot) = s.shot() else { return }
-    if shot.clip is .Some(_) { return }
+    let .Some(shot) = s.shot() else { return false }
+    if shot.clip is .Some(_) { return false }
+    let is_done = false
     s.notice = try {
         let png = image.png_encode(render(shot)?)?
         if is_copy {
             copy_png(png)?
+            is_done = true
             "Copied to the clipboard."
         } else {
-            saved(save_png(png)?)
+            let path = save_png(png)?
+            is_done = true
+            saved(path)
         }
     } catch {
         Failed { message } => message,
         std.sys.IoError { path, kind, .. } => "Could not write the file: $kind $path",
         image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => "The picture could not be encoded.",
+    }
+    is_done
+}
+
+/// Registers the keys of the settings with the system.
+fn bind_keys(mut window: ui.Window, mut s: State) needs { ui.WindowHost } {
+    s.hotkeys = []
+    // All of them go first, because two modes may have traded keys.
+    for i in 0..MODES.len() { let _ = window.unregister_hotkey(i.to_u32()) }
+    for i in 0..MODES.len() {
+        let keys = s.settings.keys[i]
+        if window.register_hotkey(i.to_u32(), keys.code, keys.mods_held()) { s.hotkeys.push(MODES[i]) }
     }
 }
 
@@ -230,7 +252,7 @@ fn upload_pictures(mut window: ui.Window, mut s: State) needs { ui.WindowHost } 
 fn run(start: Request)
     needs { TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WaylandHost, ui.WindowHost }
 {
-    let s = State { is_visible: start is .Show }
+    let s = State { is_visible: start is .Show, settings: load_settings() }
     if !s.is_visible { s.request = .Some(start) }
     let window = ui.Window.open(1080.0, 740.0, "Snapfang", .Dark, .Standard {
         start_hidden: !s.is_visible, unified_toolbar: true, min_w_pt: 760.0, min_h_pt: 440.0,
@@ -239,10 +261,7 @@ fn run(start: Request)
     if !window.is_open() { return }
     TraySys.open()
     show_in_tray(.None)
-    let keys = if std.os.target() is .Windows { WINDOWS_KEYS } else { MAC_KEYS }
-    for i in 0..MODES.len() {
-        if window.register_hotkey(i.to_u32(), keys[i], ui.Mods { ctrl: true, shift: true }) { s.hotkeys.push(MODES[i]) }
-    }
+    bind_keys(mut window, mut s)
     let scene = ui.Scene.new<Msg>(1080.0, 740.0)
     let (held, still) = (0.0f32, std.time.Timer.start())
     loop {
@@ -252,6 +271,15 @@ fn run(start: Request)
             if still.elapsed_ms() >= FRAME_DELAY_MS { show_frame(mut s) }
         }
         if s.is_stale { upload_pictures(mut window, mut s); scene.invalidate() }
+        if s.is_unsaved {
+            s.is_unsaved = false
+            bind_keys(mut window, mut s)
+            try { save_settings(s.settings)? } catch {
+                Failed { message } => s.notice = message,
+                std.sys.IoError { path, kind, .. } => s.notice = "The settings could not be saved: $kind $path",
+            }
+            scene.invalidate()
+        }
         if s.request is .None && !step(mut window, mut scene, mut s) { return }
         let .Some(request) = s.request else { continue }
         s.request = .None
@@ -260,20 +288,38 @@ fn run(start: Request)
                 s.commit()
                 s.notice = ""
                 let display = window.display_at_pointer()
+                let is_left_open = s.is_visible && !s.settings.is_hidden_for_region && (mode is .Region || mode is .RecordRegion)
+                if is_left_open {
+                    // Draws the window without the button that was just clicked.
+                    if !step(mut window, mut scene, mut s) { return }
+                    s.request = .None
+                }
                 if s.is_visible {
-                    window.set_visible(false)
+                    if !is_left_open { window.set_visible(false) }
                     std.time.sleep(std.time.millis(HIDE_DELAY_MS))
                 }
                 let part: Option<Selection> = if mode is .Record { .None } else { capture_shot(mut s, mode, display) }
                 // The picker has to be gone as well before a part is recorded.
-                if part is .Some(_) { std.time.sleep(std.time.millis(HIDE_DELAY_MS)) }
+                if part is .Some(_) {
+                    window.set_visible(false)
+                    is_left_open = false
+                    std.time.sleep(std.time.millis(HIDE_DELAY_MS))
+                }
                 if (mode is .Record || part is .Some(_)) && !record_screen(mut window, mut scene, mut s, display, part) { return }
                 // Keys pressed while the picker was open would start another capture.
                 if !step(mut window, mut scene, mut s) { return }
                 s.request = .None
+                let is_taken = s.is_stale
+                let is_failed = !is_taken && !s.notice.is_empty()
+                let is_copied = is_taken && s.settings.is_copied && s.has_picture()
+                if is_copied && !export(mut s, true) { is_copied = false; is_failed = true }
+                // Without a tray, nothing would lead back to a screenshot that was not copied.
+                let is_wanted = s.settings.is_editor_shown || !(has_tray() || is_copied || s.clip() is .Some(_))
                 // Cancelling a capture that was started from outside the window leaves nothing to show.
-                if s.is_visible || s.is_stale || !s.notice.is_empty() {
+                if is_failed || (if is_taken { is_wanted } else { s.is_visible }) {
                     show(mut window, mut s)
+                } else if is_left_open {
+                    continue
                 } else if has_tray() {
                     retreat(mut window, mut s)
                 } else {
@@ -281,8 +327,8 @@ fn run(start: Request)
                 }
             }
             .Crop(area) => crop_shot(mut s, area)
-            .Copy => export(mut s, true)
-            .Save => export(mut s, false)
+            .Copy => { let _ = export(mut s, true) }
+            .Save => { let _ = export(mut s, false) }
             .Play => play_shot(mut s)
             .Trim => if !trim_shot(mut window, mut scene, mut s) { return }
             .Show => show(mut window, mut s)

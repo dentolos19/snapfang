@@ -439,3 +439,117 @@ test "Stop in the controls asks to stop" {
         window.close()
     }
 }
+
+fn key_event(key: u32, code: i32, mods: u32) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods, a: key.to_i32(), b: code, t_ns: 0u64 }
+}
+
+/// Presses and lets go of a mouse button.
+fn click(mut scene: ui.Scene<Msg>, mut window: ui.Window, mut s: State, x: f32, y: f32, button: ui.Button) needs { ui.WindowHost } {
+    for input in [ui.Input.Down { x, y }, ui.Input.Up { x, y }] {
+        let (driver, pump) = ui.engine.InputDriver.begin_input_with_meta(mut scene, input, 0u64, ui.engine.InputMeta { button })
+        loop {
+            match move pump {
+                .Done => break
+                .Draw => {
+                    draw(s, mut scene.draft)
+                    pump = driver.after_draw(mut scene)
+                }
+                .On { msg } => {
+                    let _ = update(mut s, move msg, ui.Cmds.new<Msg>())
+                    pump = driver.after_on(mut scene)
+                }
+            }
+        }
+    }
+    scene.invalidate()
+    frame(mut scene, mut window, s)
+}
+
+test "keys are saved as each system numbers them, and only with more than Shift" {
+    // Ctrl + Shift + K on a Mac, where the event says which key it is.
+    let mac = pressed_keys(.MacOs, key_event(107u32, 40, 10u32))
+    assert mac is .Some(keys) && keys.code == 40u32 && keys.name == "K" && keys.mods == 10u32
+    let windows = pressed_keys(.Windows, key_event(107u32, 37, 10u32))
+    assert windows is .Some(keys) && keys.code == 0x4Bu32
+    // A held key repeats, which is no modifier.
+    assert pressed_keys(.Windows, key_event(53u32, 6, 24u32)) is .Some(keys) && keys.code == 0x35u32 && keys.mods == 8u32
+    assert pressed_keys(.MacOs, key_event(0xF708u32, 96, 0u32)) is .Some(keys) && keys.code == 96u32 && keys.name == "F5"
+    assert pressed_keys(.Windows, key_event(0xF70Fu32, 88, 0u32)) is .Some(keys) && keys.code == 0x7Bu32 && keys.name == "F12"
+    // Escape, Space, Shift alone, and an arrow.
+    for (key, mods) in [(27u32, 8u32), (32u32, 8u32), (107u32, 2u32), (0xF700u32, 8u32)] {
+        assert pressed_keys(.MacOs, key_event(key, 0, mods)) is .None
+    }
+    assert default_keys(.Windows)[3].code == 0x34u32 && default_keys(.MacOs)[3].code == 21u32
+}
+
+test "the settings survive a restart, and a damaged file means the defaults" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", "/settings")
+        std.sys.Env.Test.set("APPDATA", "/settings")
+        assert load_settings().is_editor_shown && load_settings().keys[0].name == "1"
+        let settings = Settings { is_hidden_for_region: false, is_editor_shown: false, is_copied: true }
+        settings.keys[2] = Shortcut { code: 96u32, name: "F5", mods: 0u32 }
+        save_settings(settings)?
+        let found = load_settings()
+        assert !found.is_hidden_for_region && !found.is_editor_shown && found.is_copied
+        assert found.keys[2].name == "F5" && found.keys[2].code == 96u32 && found.keys[3].name == "4"
+        let path = std.path.join(settings_folder()?, SETTINGS_FILE)
+        for (text, is_copied) in [("{", false), ("{\"is_copied\":true}", true), ("{\"is_copied\":true,\"keys\":[]}", true)] {
+            std.sys.Fs.write_atomic(path, text)?
+            assert load_settings().is_copied == is_copied && load_settings().keys.len() == MODES.len()
+        }
+    }
+}
+
+test "new keys replace the old ones, unless another capture has them" {
+    provide { ui.WindowHost } {
+        let s = State {}
+        let window = ui.Window.open(1080.0, 740.0, "", .Dark, ui.SurfaceMode.Headless {})
+        let scene = ui.Scene.new<Msg>(1080.0, 740.0)
+        frame(mut scene, mut window, s)
+        scene.input_with(mut s, .Key { key: .Char { ch: 44u32 }, mods: ui.Mods { cmd: true } }, draw, update)
+        assert s.is_configuring
+        let _ = update(mut s, .Learn(1), ui.Cmds.new<Msg>())
+        scene.invalidate()
+        frame(mut scene, mut window, s)
+        // The keys of another capture say so instead of starting it.
+        scene.input_with(mut s, .Key { key: .Hotkey { id: 0u32 }, mods: ui.Mods {} }, draw, update)
+        assert s.request is .None && s.learning is .Some(_) && s.notice.contains("Capture Region")
+        s.learn(Shortcut { ..s.settings.keys[3].clone() })
+        assert s.learning is .Some(_) && !s.is_unsaved && s.notice.contains("Record Region")
+        s.learn(Shortcut { code: 40u32, name: "K", mods: 9u32 })
+        assert s.learning is .None && s.is_unsaved && s.settings.keys[1].name == "K" && s.notice.is_empty()
+        // Escape stops waiting first, and then closes the settings.
+        let _ = update(mut s, .Learn(1), ui.Cmds.new<Msg>())
+        for is_open in [true, false] {
+            scene.invalidate()
+            frame(mut scene, mut window, s)
+            scene.input_with(mut s, .Key { key: .Escape, mods: ui.Mods {} }, draw, update)
+            assert s.learning is .None && s.is_configuring == is_open
+        }
+        let _ = update(mut s, .ResetKeys, ui.Cmds.new<Msg>())
+        assert s.settings.keys[1].name == "2"
+        window.close()
+    }
+}
+
+test "the switches change the settings, and a new shot closes them" {
+    provide { ui.WindowHost } {
+        let s = State {}
+        let window = ui.Window.open(760.0, 440.0, "", .Dark, ui.SurfaceMode.Headless {})
+        let scene = ui.Scene.new<Msg>(760.0, 440.0)
+        frame(mut scene, mut window, s)
+        // The button at the end of the bar, in the smallest window.
+        click(mut scene, mut window, mut s, 730.0, 26.0, .Left)
+        assert s.is_configuring
+        // The panel is centered below the bar.
+        let height = PANEL_ROW * 9.0 + 1.0 + 24.0 + 2.0
+        let top = BAR_HEIGHT + 1.0 + (440.0 - BAR_HEIGHT - 1.0 - height) / 2.0 + 13.0
+        for i in 1..4 { click(mut scene, mut window, mut s, 380.0, top + PANEL_ROW * (i.to_f32() + 0.5), .Left) }
+        assert !s.settings.is_hidden_for_region && !s.settings.is_editor_shown && s.settings.is_copied && s.is_unsaved
+        s.add_shot(Shot { image: sample(40, 30) })
+        assert !s.is_configuring
+        window.close()
+    }
+}

@@ -16,6 +16,7 @@ People who explain things with pictures and short videos, and who switch between
 - **Annotation**: Arrow, box, pen, text, redact, and crop in six colors. A mark can be selected again to move, recolor, or delete it.
 - **Trimming**: A recording opens when it stops, and its start and end can be cut off. The original stays.
 - **Filmstrip**: The last eight screenshots and recordings stay open until the app quits.
+- **Settings**: The keys, whether the window hides while a region is selected, whether it opens after a capture, and whether screenshots are copied right away.
 - **One Place for Files**: Everything is saved to `Pictures/Snapfang` with the date and time as its name.
 
 ## Scope

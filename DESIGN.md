@@ -4,8 +4,9 @@ A camera viewfinder in a dark room. The screenshot is the only bright thing in t
 
 ## Layout
 
-- **Bar**: The four captures on the left, the size of the screenshot or the last message in the middle, and Undo, Copy, and Save on the right. In narrow windows the captures show only their icons.
+- **Bar**: The four captures on the left, the size of the screenshot or the last message in the middle, and Undo, Copy, Save, and Settings on the right. In narrow windows the captures show only their icons.
 - **Stage**: The screenshot on a dotted background, scaled down to fit and never up.
+- **Settings**: A panel that takes the place of the screenshot, with a switch for each choice and the keys of each action. Settings, Done, or Escape closes it, and so does opening a screenshot.
 - **Launcher**: Fills the stage when there is no screenshot, with one cell for each action, what it does, and its key.
 - **Filmstrip**: The last eight screenshots and recordings on the left, newest first. Recordings have a play sign. It appears with the second one, and a click opens one again.
 - **Dock**: Annotation tools and colors, floating below the screenshot. The first letter of a tool picks it, and in narrow windows the tools show only their icons. For a recording it holds Play, the two handles of the trim, and Trim.
@@ -35,7 +36,8 @@ A small capsule with a red dot, the elapsed time, and Stop. It sits at the botto
 
 ## Behavior
 
-- The window hides before a capture and returns with the result.
+- The window hides before a capture and returns with the result. The settings can keep it on screen while a region is selected, or in the tray afterwards. It always returns when something went wrong.
+- New keys are pressed, not typed. They need Ctrl, Alt, or Cmd, or a function key, and two actions cannot share them.
 - While recording, Record becomes a red Stop button with the elapsed time, and the other buttons are off.
 - Select takes the mark under the pointer, puts corner brackets around it, and moves it with a drag. A color recolors it, and Delete removes it.
 - The picture of a recording follows the handle that moved last. The arrow keys move that handle by a tenth of a second.
@@ -48,7 +50,7 @@ A small capsule with a red dot, the elapsed time, and Stop. It sits at the botto
 
 The interface colors are in [`style.blood`](src/style.blood), and the icons are in [`icons.blood`](src/icons.blood).
 
-- **Orange**: What is selected, Save, and Trim. It carries dark text, because white is too faint on it.
+- **Orange**: What is selected or switched on, Save, and Trim. It carries dark text, because white is too faint on it.
 - **Red**: Recording only.
 - **Grays**: Everything else.
 

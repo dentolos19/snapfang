@@ -1,6 +1,6 @@
 # 0002. One Interface on Every System
 
-- Status: Accepted, with the missing tray superseded by 0004
+- Status: Accepted, with the missing tray superseded by 0004 and the fixed keys by 0006
 - Date: 2026-12-29
 
 ## Context

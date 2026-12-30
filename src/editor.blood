@@ -72,6 +72,9 @@ fn thumbnail(img: image.Image) -> image.Image fails { image.Error } {
 @derive(Copy, Eq)
 pub enum Request { Capture(Mode), Crop(ui.Rect), Copy, Save, Play, Trim, Stop, Show, Quit }
 
+@derive(Copy)
+pub enum Choice { HideForRegion, ShowEditor, Copy }
+
 pub struct State {
     /// The modes whose hotkey the system gave us.
     hotkeys: Vec<Mode> = []
@@ -102,6 +105,12 @@ pub struct State {
     /// Whether the pointer holds a handle of the trim, and whether the frame shown is not the one there.
     is_sliding: bool = false
     is_frame_stale: bool = false
+    settings: Settings = Settings {}
+    /// Whether the settings still have to be saved and their keys registered.
+    is_unsaved: bool = false
+    /// Whether the settings are open, and which of `MODES` waits for new keys.
+    is_configuring: bool = false
+    learning: Option<u64> = .None
     notice: str = ""
     request: Option<Request> = .None
 }
@@ -125,6 +134,14 @@ pub enum Msg {
     Commit
     Discard
     Undo
+    /// Opens or closes the settings.
+    Configure
+    Flip(Choice)
+    /// Waits for new keys for one of `MODES`, or stops waiting.
+    Learn(u64)
+    /// The keys of one of `MODES` were pressed while another waits for new ones.
+    Taken(u64)
+    ResetKeys
 }
 
 pub fn State.shot(s: State) -> Option<view Shot> { s.shots.get_view(s.current) }
@@ -166,7 +183,13 @@ fn State.show(mut s: State, i: u64) {
     s.is_stale = true
     s.is_frame_stale = false
     s.is_sliding = false
+    s.close_settings()
     s.release()
+}
+
+fn State.close_settings(mut s: State) {
+    s.is_configuring = false
+    s.learning = .None
 }
 
 /// Leaves no mark selected.
@@ -277,6 +300,7 @@ pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
         .Open(i) => {
             s.commit()
             s.notice = ""
+            s.close_settings()
             s.open(i)
         }
         .Paint(color) => {
@@ -327,11 +351,38 @@ pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
             }
         }
         .Commit => s.commit()
-        .Discard => {
+        .Discard => if s.learning is .Some(_) { s.learning = .None } else {
             s.draft = .None
+            s.close_settings()
             s.release()
         }
         .Undo => s.undo()
+        .Configure => {
+            s.commit()
+            s.notice = ""
+            s.learning = .None
+            s.is_configuring = !s.is_configuring
+        }
+        .Flip(choice) => {
+            match choice {
+                .HideForRegion => s.settings.is_hidden_for_region = !s.settings.is_hidden_for_region
+                .ShowEditor => s.settings.is_editor_shown = !s.settings.is_editor_shown
+                .Copy => s.settings.is_copied = !s.settings.is_copied
+            }
+            s.is_unsaved = true
+        }
+        .Learn(i) => {
+            s.notice = ""
+            s.is_configuring = true
+            s.learning = if s.learning is .Some(at) && at == i { .None } else { .Some(i) }
+        }
+        .Taken(i) => if s.learning is .Some(at) && at == i { s.learning = .None } else { s.notice = taken_by(i) }
+        .ResetKeys => {
+            s.notice = ""
+            s.learning = .None
+            s.settings.keys = default_keys(std.os.target())
+            s.is_unsaved = true
+        }
     }
     move cmds
 }
@@ -357,7 +408,8 @@ fn capture_buttons(s: State, mut v: ui.View<Msg>, is_compact: bool) {
 
 fn top_bar(s: State, mut v: ui.View<Msg>) {
     let is_busy = s.is_busy()
-    let is_off = !s.has_picture() || is_busy
+    let is_away = is_busy || s.is_configuring
+    let is_off = !s.has_picture() || is_away
     let is_compact = v.vp().w < COMPACT_WIDTH
     if s.shots.is_empty() && !is_busy {
         v.text("name", "Snapfang", v.style(text_style(13.5, ui.FACE_SEMIBOLD, INK)))
@@ -372,7 +424,7 @@ fn top_bar(s: State, mut v: ui.View<Msg>) {
                 v.text("text", notice, v.style(text_style(12.0, ui.FACE_MEDIUM, INK)))
                 v.describe_live_polite()
             }
-        } else if s.shot() is .Some(shot) {
+        } else if !s.is_configuring && s.shot() is .Some(shot) {
             let about = if s.selected is .Some(_) {
                 "Drag to move, or press Delete to remove"
             } else if shot.clip is .Some(clip) {
@@ -383,9 +435,11 @@ fn top_bar(s: State, mut v: ui.View<Msg>) {
             v.text("size", about, v.style(text_style(12.0, ui.FACE_MEDIUM, MUTED)))
         }
     }
-    push_button(mut v, "undo", ButtonSpec { label: "Undo", icon: .Some(.Undo), is_icon_only: true, is_off: !s.can_undo() }, .Undo)
+    push_button(mut v, "undo", ButtonSpec { label: "Undo", icon: .Some(.Undo), is_icon_only: true, is_off: !s.can_undo() || is_away }, .Undo)
     push_button(mut v, "copy", ButtonSpec { label: "Copy", look: .Raised, is_off }, .Ask(.Copy))
     push_button(mut v, "save", ButtonSpec { label: "Save", look: .Primary, is_off }, .Ask(.Save))
+    let look: Look = if s.is_configuring { .Picked } else { .Plain }
+    push_button(mut v, "settings", ButtonSpec { label: "Settings", icon: .Some(.Settings), look, is_icon_only: true, is_off: is_busy }, .Configure)
 }
 
 /// Seconds as minutes and seconds.
@@ -436,7 +490,7 @@ fn cell(s: State, mut v: ui.View<Msg>, i: u64) {
             draw_icon(mut v, mode.icon(), 22.0, if mode.is_recording() { TALLY } else { INK })
             v.space()
             if s.hotkeys.contains(mode) {
-                for cap in ["Ctrl", "Shift", "${i + 1}"] { key_cap(mut v, cap) }
+                for cap in s.settings.keys[i].caps() { key_cap(mut v, cap) }
             } else if std.os.target() is .Linux {
                 key_cap(mut v, "snapfang ${mode.command()}")
             } else {
@@ -674,9 +728,19 @@ fn dots(mut v: ui.View<Msg>, size: ui.Size) {
     v.decorative()
 }
 
+fn bind_hotkeys(s: State, mut v: ui.View<Msg>) {
+    for i in 0..MODES.len() {
+        v.key(.Hotkey { id: i.to_u32() }, ui.Mods {}, if s.learning is .Some(_) { .Taken(i) } else { .Ask(.Capture(MODES[i])) })
+    }
+}
+
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     // Cmd on macOS, Ctrl elsewhere.
     for mods in [ui.Mods { cmd: true }, ui.Mods { ctrl: true }] {
+        // Keys that are being chosen do nothing else.
+        if s.learning is .Some(_) { break }
+        if !s.is_busy() { v.key(.Char { ch: 44u32 }, mods, .Configure) }
+        if s.is_configuring { continue }
         v.key(.Char { ch: 122u32 }, mods, .Undo)
         if s.has_picture() {
             v.key(.Char { ch: 99u32 }, mods, .Ask(.Copy))
@@ -684,8 +748,8 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         }
     }
     // A focused text field takes its letters before these do.
-    if s.has_picture() { for entry in TOOLS { v.key(.Char { ch: entry.key }, ui.Mods {}, .Pick(entry.tool)) } }
-    for i in 0..MODES.len() { v.key(.Hotkey { id: i.to_u32() }, ui.Mods {}, .Ask(.Capture(MODES[i]))) }
+    if s.has_picture() && !s.is_configuring { for entry in TOOLS { v.key(.Char { ch: entry.key }, ui.Mods {}, .Pick(entry.tool)) } }
+    bind_hotkeys(s, mut v)
     v.key(.Escape, ui.Mods {}, .Discard)
     // The Delete key of a Mac says Backspace.
     if s.selected is .Some(_) { for key in [ui.KeyIn.Backspace, ui.KeyIn.Delete] { v.key(key, ui.Mods {}, .Delete) } }
@@ -706,6 +770,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             let cut = v.style(ui.Style { clip_children: true })
             v.stack("stage", ui.Box { style: cut, w: .Fill, h: .Fill }) { mut v =>
                 dots(mut v, window)
+                if s.is_configuring { settings_panel(s, mut v); return }
                 match s.shot() {
                     .Some(shot) => v.col("work", ui.Box { h: .Fill, align: .Center }) { mut v =>
                         let space = ui.Insets { left: 0.0, top: MARGIN, right: 0.0, bottom: 0.0 }

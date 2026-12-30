@@ -17,6 +17,7 @@ It is written in [Blood](https://github.com/anomalyco/blood) and uses the captur
 - **Annotation**: Arrows, boxes, pen, text, solid redaction, and crop, with undo. Select a mark again to move, recolor, or delete it.
 - **Trimming**: Cuts the start and end off a recording and keeps the original.
 - **Filmstrip**: Keeps the last eight screenshots and recordings open, so you can go back to one.
+- **Settings**: Choose your own keys, whether the window hides while you select a region, whether it opens after a capture, and whether screenshots are copied right away.
 - **Output**: Copies a screenshot to the clipboard, or saves everything to `Pictures/Snapfang`.
 
 ## Shortcuts
@@ -28,9 +29,9 @@ It is written in [Blood](https://github.com/anomalyco/blood) and uses the captur
 | Record        | `Ctrl + Shift + 3` | `snapfang record`        |
 | Record Region | `Ctrl + Shift + 4` | `snapfang record-region` |
 
-The keys work while Snapfang is open or in the tray. On Linux, bind your own keys to the commands in the system settings. The key or command of either recording also stops the one that runs.
+These are the default keys, and you can change them in the settings. They work while Snapfang is open or in the tray. On Linux, bind your own keys to the commands in the system settings. The key or command of either recording also stops the one that runs.
 
-In the window, press `S`, `A`, `B`, `P`, `T`, `R`, or `C` for Select, Arrow, Box, Pen, Text, Redact, or Crop.
+In the window, press `S`, `A`, `B`, `P`, `T`, `R`, or `C` for Select, Arrow, Box, Pen, Text, Redact, or Crop. `Cmd + ,` opens the settings, with `Ctrl` instead of `Cmd` on Windows and Linux.
 
 ## Tech Stack
 

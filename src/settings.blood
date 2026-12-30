@@ -1,0 +1,169 @@
+/// What the user can change, kept in one file between launches.
+namespace snapfang
+
+const SETTINGS_FILE: str = "settings.json"
+
+/// Keys that start a capture from any app.
+@derive(std.Json)
+struct Shortcut {
+    /// The number the system gives the key.
+    code: u32
+    /// What is printed on it.
+    name: str
+    /// The bits of `MODIFIERS`.
+    mods: u32
+}
+
+@derive(std.Json)
+struct Settings {
+    is_hidden_for_region: bool = true
+    is_editor_shown: bool = true
+    is_copied: bool = false
+    /// In the order of `MODES`.
+    keys: Vec<Shortcut> = default_keys(std.os.target())
+}
+
+/// Each modifier as Blood reports it, with its name on macOS and on the other systems.
+const MODIFIERS: [(u32, str, str); 4] = [(8u32, "Ctrl", "Ctrl"), (4u32, "Option", "Alt"), (2u32, "Shift", "Shift"), (1u32, "Cmd", "Win")]
+
+/// Ctrl + Shift + 1, 2, 3, and 4 as each system numbers its keys.
+fn default_keys(os: std.os.Os) -> Vec<Shortcut> {
+    let first: u32 = if os is .Windows { 0x31 } else { 18 }
+    [Shortcut { code: first + i.to_u32(), name: "${i + 1}", mods: 10u32 } for i in 0..MODES.len()]
+}
+
+/// The keys that were pressed, if they can start a capture: a function key, or another key with more than Shift.
+fn pressed_keys(os: std.os.Os, event: ui.engine.HostEvent) -> Option<Shortcut> {
+    if event.kind != ui.engine.EV_KEY { return .None }
+    let (mods, key) = (event.mods & 15u32, event.a.to_u32())
+    // macOS numbers its keys by their place, which only the event knows.
+    if key >= 0xF704u32 && key <= 0xF70Fu32 {
+        let n = key - 0xF703u32
+        return .Some(Shortcut { code: if os is .Windows { 0x6Fu32 + n } else { event.b.to_u32() }, name: "F$n", mods })
+    }
+    let is_letter = key >= 97u32 && key <= 122u32
+    let is_plain = is_letter || (key >= 48u32 && key <= 57u32)
+    if (mods & 13u32) == 0u32 || key <= 32u32 || key == 127u32 || key >= 0xF700u32 || (os is .Windows && !is_plain) { return .None }
+    let upper = if is_letter { key - 32u32 } else { key }
+    .Some(Shortcut { code: if os is .Windows { upper } else { event.b.to_u32() }, name: std.text.from_scalar(upper), mods })
+}
+
+/// What to press, one key at a time.
+fn Shortcut.caps(keys: Shortcut) -> Vec<str> {
+    let caps: Vec<str> = []
+    for (bit, mac, other) in MODIFIERS {
+        if (keys.mods & bit) != 0u32 { caps.push(if std.os.target() is .MacOs { mac.clone() } else { other.clone() }) }
+    }
+    caps.push(keys.name.clone())
+    move caps
+}
+
+fn Shortcut.mods_held(keys: Shortcut) -> ui.Mods {
+    ui.Mods { cmd: (keys.mods & 1u32) != 0u32, shift: (keys.mods & 2u32) != 0u32, opt: (keys.mods & 4u32) != 0u32, ctrl: (keys.mods & 8u32) != 0u32 }
+}
+
+fn settings_folder() -> str needs { std.sys.Env } fails { Failed } {
+    let .Some(folder) = std.sys.config_dir() else { fail Failed { message: "The settings folder could not be found." } }
+    std.path.join(folder, "snapfang")
+}
+
+/// The saved settings, or the defaults when there are none that can be read.
+fn load_settings() -> Settings needs { std.sys.Env, std.sys.Fs } {
+    let found = try { std.json.decode<Settings>(std.sys.Fs.read_text(std.path.join(settings_folder()?, SETTINGS_FILE))?)? } catch {
+        Failed { .. } | std.sys.IoError { .. } | std.Malformed | std.json.Bad { .. } => Settings {}
+    }
+    if found.keys.len() != MODES.len() { found.keys = default_keys(std.os.target()) }
+    move found
+}
+
+fn save_settings(settings: Settings) needs { std.sys.Env, std.sys.Fs } fails { Failed, std.sys.IoError } {
+    let folder = settings_folder()?
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.Fs.write_atomic(std.path.join(folder, SETTINGS_FILE), std.json.encode(settings))?
+}
+
+/// Takes `keys` for the mode that waits for them, unless another mode has them.
+fn State.learn(mut s: State, move keys: Shortcut) {
+    let .Some(at) = s.learning else { return }
+    for i in 0..MODES.len() {
+        let other = s.settings.keys[i]
+        if i != at && other.code == keys.code && other.mods == keys.mods { s.notice = taken_by(i); return }
+    }
+    s.notice = ""
+    s.learning = .None
+    s.settings.keys[at] = move keys
+    s.is_unsaved = true
+}
+
+fn taken_by(i: u64) -> str { "${ACTIONS[i].0} already uses these keys." }
+
+const PANEL_WIDTH: f32 = 540.0
+const PANEL_ROW: f32 = 38.0
+
+fn settings_panel(s: State, mut v: ui.View<Msg>) {
+    let is_linux = std.os.target() is .Linux
+    let style = v.style(ui.Style {
+        bg: .Some(rgb(CHASSIS)), radius: 13.0, border_w: 1.0, border: .Some(rgb(EDGE)), pad: ui.Insets.xy(18.0, 12.0),
+        shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.4,
+    })
+    v.col("settings", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.col("panel", ui.Box { style, w: .Fixed { pt: PANEL_WIDTH }, h: .Hug }) { mut v =>
+            v.row("title", ui.Box { h: .Fixed { pt: PANEL_ROW }, align: .Center }) { mut v =>
+                v.text("text", "Settings", v.style(text_style(15.0, ui.FACE_SEMIBOLD, INK)))
+                v.space()
+                push_button(mut v, "done", ButtonSpec { label: "Done", look: .Raised }, .Configure)
+            }
+            toggle(mut v, "Hide this window while selecting a region", s.settings.is_hidden_for_region, .Flip(.HideForRegion))
+            toggle(mut v, "Show this window after a capture", s.settings.is_editor_shown, .Flip(.ShowEditor))
+            toggle(mut v, "Copy screenshots to the clipboard right away", s.settings.is_copied, .Flip(.Copy))
+            v.rect("line", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(HAIRLINE)) }), h: .Fixed { pt: 1.0 } })
+            v.row("keys", ui.Box { h: .Fixed { pt: PANEL_ROW }, align: .Center }) { mut v =>
+                let about = if is_linux { "Bind keys to these commands in your system settings" } else { "Keys that work from any app" }
+                v.text("text", about, v.style(text_style(12.0, ui.FACE_REGULAR, MUTED)))
+                v.space()
+                if !is_linux { push_button(mut v, "reset", ButtonSpec { label: "Reset Keys", look: .Raised }, .ResetKeys) }
+            }
+            for i in 0..MODES.len() { keys_row(s, mut v, i) }
+        }
+    }
+}
+
+fn toggle(mut v: ui.View<Msg>, label: str, is_on: bool, move msg: Msg) {
+    v.row(label, ui.Box { h: .Fixed { pt: PANEL_ROW }, align: .Center }) { mut v =>
+        v.text("text", label, v.style(text_style(13.0, ui.FACE_REGULAR, INK)))
+        v.space()
+        let track = v.style(ui.Style { bg: .Some(rgb(if is_on { SHUTTER } else { EDGE })), radius: 10.0 })
+        let justify: ui.Justify = if is_on { .End } else { .Start }
+        v.row("track", ui.Box { style: track, align: .Center, justify, pad: ui.Insets.all(2.0), ..ui.Box.fixed(36.0, 20.0) }) { mut v =>
+            v.rect("knob", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(INK)), radius: 8.0 }), ..ui.Box.fixed(16.0, 16.0) })
+        }
+    }
+    v.on_click(move msg)
+    v.describe_switch(is_on)
+    v.describe_label(label)
+}
+
+fn keys_row(s: State, mut v: ui.View<Msg>, i: u64) {
+    let (mode, name) = (MODES[i], ACTIONS[i].0)
+    let is_learning = s.learning is .Some(at) && at == i
+    v.row_ix(i, ui.Box { h: .Fixed { pt: PANEL_ROW }, gap: 10.0, align: .Center }) { mut v =>
+        draw_icon(mut v, mode.icon(), 16.0, if mode.is_recording() { TALLY } else { INK })
+        v.text("name", name, v.style(text_style(13.0, ui.FACE_REGULAR, INK)))
+        v.space()
+        if std.os.target() is .Linux { key_cap(mut v, "snapfang ${mode.command()}"); return }
+        if !is_learning && !s.hotkeys.contains(mode) {
+            v.text("taken", "Taken by another app", v.style(text_style(11.0, ui.FACE_REGULAR, MUTED)))
+        }
+        let border = rgb(if is_learning { SHUTTER } else { HAIRLINE })
+        let style = v.style(ui.Style { bg: .Some(rgb(CHASSIS)), hover_bg: .Some(rgb(RAISED)), radius: 8.0, border_w: 1.0, border: .Some(border) })
+        v.row("change", ui.Box { style, w: .Hug, h: .Fixed { pt: 30.0 }, gap: 4.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            if is_learning {
+                v.text("wait", "Press new keys, or Escape", v.style(text_style(12.0, ui.FACE_MEDIUM, INK)))
+            } else {
+                for cap in s.settings.keys[i].caps() { key_cap(mut v, cap) }
+            }
+        }
+        v.on_click(.Learn(i))
+        v.describe_label("Change the keys for $name")
+    }
+}
