@@ -363,6 +363,21 @@ test "text is kept only when something was typed" {
     }
 }
 
+test "the keys of the system start what they are known for" {
+    assert system_keys_text(.MacOs) == "1 20 3\n0 21 3\n3 23 3\n"
+    assert system_keys_text(.Windows) == "0 83 10\n0 44 0\n1 44 8\n3 82 10\n"
+    assert system_keys_text(.Linux).is_empty()
+    let settings = Settings { has_system_keys: true }
+    for (os, names) in [(std.os.Os.MacOs, ["4", "3", settings.keys[2].name.clone(), "5"]), (std.os.Os.Windows, ["S", "Print Screen", settings.keys[2].name.clone(), "R"])] {
+        for i in 0..MODES.len() { assert settings.keys_for(os, i).name == names[i] }
+        // Only recording the whole screen has no keys of the system.
+        assert settings.locked_keys(os, .Region) is .Some(_) && settings.locked_keys(os, .Record) is .None
+    }
+    assert settings.keys_for(.Linux, 0).name == settings.keys[0].name
+    settings.has_system_keys = false
+    assert settings.locked_keys(.MacOs, .Region) is .None && settings.keys_for(.MacOs, 0).name == "1"
+}
+
 test "each hotkey asks for its mode, and Record shows how long it has run" {
     provide { ui.WindowHost } {
         let s = State {}
@@ -418,7 +433,7 @@ test "a part is recorded in the units and from the corner each recorder uses" {
 
 test "the controls stay out of what is recorded" {
     let desk = ui.Rect.new(0.0, 30.0, 1000.0, 700.0)
-    let (low, high) = (desk.y + desk.h - CONTROLS_HEIGHT - CONTROLS_MARGIN, desk.y + CONTROLS_MARGIN)
+    let (low, high) = (desk.y + desk.h - CONTROLS_HEIGHT - PANEL_MARGIN, desk.y + PANEL_MARGIN)
     assert controls_spot(desk, .None) is .Some(at) && at.y == low && at.x == (1000.0 - CONTROLS_WIDTH) / 2.0
     assert controls_spot(desk, .Some(ui.Rect.new(0.0, 30.0, 400.0, 700.0))) is .Some(at) && at.y == low
     assert controls_spot(desk, .Some(ui.Rect.new(300.0, 400.0, 400.0, 330.0))) is .Some(at) && at.y == high
@@ -440,6 +455,20 @@ test "Stop in the controls asks to stop" {
         scene.input_with(mut s, .Down { x: CONTROLS_WIDTH - 30.0, y: 24.0 }, draw_controls, update)
         scene.input_with(mut s, .Up { x: CONTROLS_WIDTH - 30.0, y: 24.0 }, draw_controls, update)
         assert s.request is .Some(.Stop)
+        window.close()
+    }
+}
+
+test "a click on the notification opens the editor" {
+    provide { ui.WindowHost } {
+        let s = State {}
+        s.add_shot(Shot { image: sample(400, 300) })
+        let window = ui.Window.open(POPUP_WIDTH, POPUP_HEIGHT, "", .Dark, ui.SurfaceMode.Headless {})
+        let scene = ui.Scene.new<Msg>(POPUP_WIDTH, POPUP_HEIGHT)
+        let _ = scene.step_host_with(s, mut window, draw_popup)
+        scene.input_with(mut s, .Down { x: 30.0, y: 30.0 }, draw_popup, update)
+        scene.input_with(mut s, .Up { x: 30.0, y: 30.0 }, draw_popup, update)
+        assert s.request is .Some(.Show)
         window.close()
     }
 }
@@ -496,17 +525,20 @@ test "the settings survive a restart, and a damaged file means the defaults" {
     provide { std.sys.Env.Test, std.sys.MemFs } {
         std.sys.Env.Test.set("XDG_CONFIG_HOME", "/settings")
         std.sys.Env.Test.set("APPDATA", "/settings")
-        assert load_settings().is_editor_shown && load_settings().keys[0].name == "1"
-        let settings = Settings { is_hidden_for_region: false, is_editor_shown: false, is_copied: true }
+        assert load_settings().is_popup_shown && load_settings().keys[0].name == "1"
+        let settings = Settings { is_hidden_for_region: false, is_popup_shown: false, is_at_login: true }
         settings.keys[2] = Shortcut { code: 96u32, name: "F5", mods: 0u32 }
         save_settings(settings)?
         let found = load_settings()
-        assert !found.is_hidden_for_region && !found.is_editor_shown && found.is_copied
+        assert !found.is_hidden_for_region && !found.is_popup_shown && found.is_at_login
         assert found.keys[2].name == "F5" && found.keys[2].code == 96u32 && found.keys[3].name == "4"
         let path = std.path.join(settings_folder()?, SETTINGS_FILE)
-        for (text, is_copied) in [("{", false), ("{\"is_copied\":true}", true), ("{\"is_copied\":true,\"keys\":[]}", true)] {
+        // The last one is from an older version, with a setting that is gone.
+        for (text, is_at_login) in [
+            ("{", false), ("{\"is_at_login\":true}", true), ("{\"is_at_login\":true,\"keys\":[]}", true), ("{\"is_copied\":true,\"is_at_login\":true}", true),
+        ] {
             std.sys.Fs.write_atomic(path, text)?
-            assert load_settings().is_copied == is_copied && load_settings().keys.len() == MODES.len()
+            assert load_settings().is_at_login == is_at_login && load_settings().keys.len() == MODES.len()
         }
     }
 }
@@ -558,17 +590,29 @@ test "new keys replace the old ones, unless another capture has them" {
 test "the switches change the settings, and a new shot closes them" {
     provide { ui.WindowHost } {
         let s = State {}
-        let window = ui.Window.open(760.0, 440.0, "", .Dark, ui.SurfaceMode.Headless {})
-        let scene = ui.Scene.new<Msg>(760.0, 440.0)
+        let window = ui.Window.open(760.0, 480.0, "", .Dark, ui.SurfaceMode.Headless {})
+        let scene = ui.Scene.new<Msg>(760.0, 480.0)
         frame(mut scene, mut window, s)
         // The button at the end of the bar, in the smallest window.
         click(mut scene, mut window, mut s, 730.0, 26.0, .Left)
         assert s.is_configuring
         // The panel is centered below the bar.
-        let height = PANEL_ROW * 10.0 + 1.0 + 24.0 + 2.0
-        let top = BAR_HEIGHT + 1.0 + (440.0 - BAR_HEIGHT - 1.0 - height) / 2.0 + 13.0
+        let is_linux = std.os.target() is .Linux
+        let height = PANEL_ROW * (if is_linux { 9.0 } else { 10.0 }) + 1.0 + 24.0 + 2.0
+        let top = BAR_HEIGHT + 1.0 + (480.0 - BAR_HEIGHT - 1.0 - height) / 2.0 + 13.0
         for i in 1..5 { click(mut scene, mut window, mut s, 380.0, top + PANEL_ROW * (i.to_f32() + 0.5), .Left) }
-        assert !s.settings.is_hidden_for_region && !s.settings.is_editor_shown && s.settings.is_copied && s.settings.is_at_login && s.is_unsaved
+        assert !s.settings.is_hidden_for_region && !s.settings.is_popup_shown && s.settings.is_at_login && s.is_unsaved
+        assert s.settings.has_system_keys != is_linux
+        // The first row of keys is locked now, and the third is not.
+        if !is_linux {
+            s.settings.keys[0].name = "F5"
+            click(mut scene, mut window, mut s, 600.0, top + PANEL_ROW * 6.5 + 1.0, .Left)
+            assert s.learning is .None && menu_items(s, .Capture(.Region)).len() == 1 && menu_items(s, .Capture(.Record)).len() == 2
+            click(mut scene, mut window, mut s, 600.0, top + PANEL_ROW * 8.5 + 1.0, .Left)
+            assert s.learning is .Some(2)
+            let _ = update(mut s, .ResetKeys, ui.Cmds.new<Msg>())
+            assert s.settings.keys[0].name == "F5"
+        }
         s.add_shot(Shot { image: sample(40, 30) })
         assert !s.is_configuring
         window.close()

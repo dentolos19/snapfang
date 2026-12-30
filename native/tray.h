@@ -22,6 +22,10 @@ int32_t snapfang_trash(const uint8_t *path, size_t path_len);
 int32_t snapfang_copy_png(const uint8_t *png, size_t png_len);
 // Lets text reach the terminal that started the app. Windows cuts apps with a window off from it.
 void snapfang_open_terminal(void);
+// Takes the screenshot keys of the system until the app quits, or gives them back when `keys` is empty.
+// macOS only stops answering its own. Windows has to be asked for each press: every line of `keys` is the code to poll,
+// the key, and the modifiers, which are Ctrl 1, Shift 2, Alt 4, and Win 8.
+void snapfang_take_keys(const uint8_t *keys, size_t keys_len);
 
 #define TRAY_ICON_SIZE 32
 

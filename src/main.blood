@@ -146,6 +146,26 @@ fn record_screen(
     is_open
 }
 
+/// Shows the notification until the user clicks it, asks for something else, or lets it pass. Returns whether the app goes on.
+fn notify(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, display: Option<ui.DisplayMetrics>) -> bool
+    needs { TraySys, std.sys.Clock, ui.WaylandHost, ui.WindowHost }
+{
+    let .Some(popup) = open_popup(display, mut s) else { return true }
+    defer popup.close()
+    let panel = ui.Scene.new<Msg>(POPUP_WIDTH, POPUP_HEIGHT)
+    let shown = std.time.Timer.start()
+    while s.request is .None && shown.elapsed_ms() < POPUP_MS {
+        if !step(mut window, mut scene, mut s) { return false }
+        let _ = turn(mut popup, 12, mut panel, mut s, draw_popup, update)
+    }
+    // The next screenshot must not show it.
+    if s.request is .Some(.Capture(_)) {
+        popup.set_visible(false)
+        std.time.sleep(std.time.millis(HIDE_DELAY_MS))
+    }
+    true
+}
+
 /// Trims the open recording and opens the result beside it. Returns whether the app goes on.
 fn trim_shot(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State) -> bool
     needs { TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost }
@@ -244,13 +264,17 @@ fn delete_shot(mut s: State) needs { TraySys, std.sys.Fs, std.sys.Process } {
 }
 
 /// Registers the keys of the settings with the system.
-fn bind_keys(mut window: ui.Window, mut s: State) needs { ui.WindowHost } {
+fn bind_keys(mut window: ui.Window, mut s: State) needs { TraySys, ui.WindowHost } {
     s.hotkeys = []
     // All of them go first, because two modes may have traded keys.
     for i in 0..MODES.len() { let _ = window.unregister_hotkey(hotkey_id(i)) }
+    take_system_keys(s.settings.has_system_keys)
+    let os = std.os.target()
     for i in 0..MODES.len() {
-        let keys = s.settings.keys[i]
-        if window.register_hotkey(hotkey_id(i), keys.code, keys.mods_held()) { s.hotkeys.push(MODES[i]) }
+        let keys = s.settings.keys_for(os, i)
+        // Windows never gives its own to an app that asks this way, so they come through the tray.
+        let is_from_tray = os is .Windows && s.settings.locked_keys(os, MODES[i]) is .Some(_)
+        if is_from_tray || window.register_hotkey(hotkey_id(i), keys.code, keys.mods_held()) { s.hotkeys.push(MODES[i]) }
     }
 }
 
@@ -278,7 +302,7 @@ fn run(start: Option<Request>)
     let s = State { is_visible: start is .Some(.Show), settings: load_settings() }
     if !s.is_visible { s.request = start }
     let window = ui.Window.open(1080.0, 740.0, "Snapfang", .Dark, .Standard {
-        start_hidden: !s.is_visible, unified_toolbar: std.os.target() is .MacOs, min_w_pt: 760.0, min_h_pt: 440.0,
+        start_hidden: !s.is_visible, unified_toolbar: std.os.target() is .MacOs, min_w_pt: 760.0, min_h_pt: 480.0,
     })
     defer window.close()
     if !window.is_open() { return }
@@ -354,19 +378,19 @@ fn run(start: Option<Request>)
                 s.request = .None
                 let is_taken = s.is_stale
                 let is_failed = !is_taken && !s.notice.is_empty()
-                let is_copied = is_taken && s.settings.is_copied && s.has_picture()
-                if is_copied && !export(mut s, true) { is_copied = false; is_failed = true }
-                // Without a tray, nothing would lead back to a screenshot that was not copied.
-                let is_wanted = s.settings.is_editor_shown || !(has_tray() || is_copied || s.clip() is .Some(_))
-                // Cancelling a capture that was started from outside the window leaves nothing to show.
-                if is_failed || (if is_taken { is_wanted } else { s.is_visible }) {
+                if is_taken && s.has_picture() && !export(mut s, true) { is_failed = true }
+                let was_visible = s.is_visible
+                // A cancelled capture brings back only a window that was open.
+                if is_failed || (!is_taken && was_visible) {
                     show(mut window, mut s)
-                } else if is_left_open {
-                    continue
-                } else if has_tray() {
-                    retreat(mut window, mut s)
-                } else {
-                    return
+                } else if !is_left_open {
+                    if has_tray() { retreat(mut window, mut s) } else { s.is_visible = false }
+                    if is_taken && s.settings.is_popup_shown && !notify(mut window, mut scene, mut s, display) { return }
+                    if s.request is .None && !has_tray() {
+                        // Without a tray, nothing else leads back to a window that was open.
+                        if !was_visible { return }
+                        show(mut window, mut s)
+                    }
                 }
             }
             .Crop(area) => crop_shot(mut s, area)

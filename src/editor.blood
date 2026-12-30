@@ -89,7 +89,7 @@ struct MenuItem {
 }
 
 @derive(Copy)
-pub enum Choice { HideForRegion, ShowEditor, Copy, AtLogin }
+pub enum Choice { HideForRegion, ShowPopup, AtLogin, SystemKeys }
 
 pub struct State {
     /// The modes whose hotkey the system gave us.
@@ -130,6 +130,8 @@ pub struct State {
     /// Whether the settings are open, and which of `MODES` waits for new keys.
     is_configuring: bool = false
     learning: Option<u64> = .None
+    /// The small copy in the notification.
+    popup_picture: ui.ImageId = ui.ImageId.none()
     notice: str = ""
     request: Option<Request> = .None
 }
@@ -423,9 +425,13 @@ pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
         .Flip(choice) => {
             match choice {
                 .HideForRegion => s.settings.is_hidden_for_region = !s.settings.is_hidden_for_region
-                .ShowEditor => s.settings.is_editor_shown = !s.settings.is_editor_shown
-                .Copy => s.settings.is_copied = !s.settings.is_copied
+                .ShowPopup => s.settings.is_popup_shown = !s.settings.is_popup_shown
                 .AtLogin => s.settings.is_at_login = !s.settings.is_at_login
+                .SystemKeys => {
+                    s.settings.has_system_keys = !s.settings.has_system_keys
+                    // The keys that were being changed may be locked now.
+                    s.learning = .None
+                }
             }
             s.is_unsaved = true
         }
@@ -439,7 +445,10 @@ pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
         .ResetKeys => {
             s.notice = ""
             s.learning = .None
-            s.settings.keys = default_keys(std.os.target())
+            let keys = default_keys(std.os.target())
+            for i in 0..MODES.len() {
+                if s.settings.locked_keys(std.os.target(), MODES[i]) is .None { s.settings.keys[i] = keys[i].clone() }
+            }
             s.is_unsaved = true
         }
     }
@@ -565,7 +574,7 @@ fn cell(s: State, mut v: ui.View<Msg>, i: u64) {
             draw_icon(mut v, mode.icon(), 22.0, if mode.is_recording() { TALLY } else { INK })
             v.space()
             if s.hotkeys.contains(mode) {
-                for cap in s.settings.keys[i].caps(std.os.target()) { key_cap(mut v, cap) }
+                for cap in s.settings.keys_for(std.os.target(), i).caps(std.os.target()) { key_cap(mut v, cap) }
             } else if std.os.target() is .Linux {
                 key_cap(mut v, "snapfang ${mode.command()}")
             } else {
@@ -816,7 +825,7 @@ fn menu_items(s: State, place: Place) -> Vec<MenuItem> {
         for i in 0..MODES.len() {
             if MODES[i] != mode { continue }
             items.push(MenuItem { label: ACTIONS[i].0.clone(), msg: .Ask(.Capture(mode)) })
-            items.push(MenuItem { label: "Change Keys", msg: .Learn(i) })
+            if s.settings.locked_keys(std.os.target(), mode) is .None { items.push(MenuItem { label: "Change Keys", msg: .Learn(i) }) }
         }
         return move items
     }

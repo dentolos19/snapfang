@@ -18,8 +18,8 @@ It is written in [Blood](https://github.com/anomalyco/blood) and uses the captur
 - **Trimming**: Cuts the start and end off a recording and keeps the original.
 - **Filmstrip**: Keeps the last eight screenshots and recordings open, so you can go back to one.
 - **Deleting**: Takes a screenshot or recording out of the app and moves its file to the Trash or Recycle Bin.
-- **Settings**: Choose your own keys, whether the window hides while you select a region, whether it opens after a capture, whether screenshots are copied right away, and whether Snapfang starts in the tray when you sign in. After moving the app, turn that last one off and on again.
-- **Output**: Copies a screenshot to the clipboard, or saves everything to `Pictures/Snapfang`.
+- **Settings**: Choose your own keys, whether Snapfang takes over the screenshot keys of the system, whether the window hides while you select a region, whether a pop-up shows after a capture, and whether Snapfang starts in the tray when you sign in. After moving the app, turn that last one off and on again.
+- **Output**: Copies every screenshot to the clipboard right away, and saves to `Pictures/Snapfang`. A small pop-up opens the editor when you click it.
 
 ## Shortcuts
 
@@ -31,6 +31,17 @@ It is written in [Blood](https://github.com/anomalyco/blood) and uses the captur
 | Record Region | `Ctrl + Shift + 4` | `snapfang record-region` |
 
 These are the default keys, and you can change them in the settings. They work while Snapfang is open or in the tray. On Linux, bind your own keys to the commands in the system settings. The key or command of either recording also stops the one that runs.
+
+Snapfang can also take over the screenshot keys of the system. Turn that on in the settings. They then replace your own keys for the same actions, and you cannot change them. Everything goes back when you turn it off, and the system also gets its keys back when you quit Snapfang.
+
+| System  | Keys                              | Action         |
+| ------- | --------------------------------- | -------------- |
+| macOS   | `Cmd + Shift + 3`                 | Capture Screen |
+| macOS   | `Cmd + Shift + 4`                 | Capture Region |
+| macOS   | `Cmd + Shift + 5`                 | Record Region  |
+| Windows | `Print Screen`, `Win + Shift + S` | Capture Region |
+| Windows | `Win + Print Screen`              | Capture Screen |
+| Windows | `Win + Shift + R`                 | Record Region  |
 
 In the window, press `S`, `A`, `B`, `P`, `T`, `R`, or `C` for Select, Arrow, Box, Pen, Text, Redact, or Crop. `Cmd + ,` opens the settings and `Cmd + Delete` deletes the open screenshot or recording, with `Ctrl` instead of `Cmd` on Windows and Linux. Right-click a screenshot, a recording, a mark, or a capture button to see what you can do with it.
 

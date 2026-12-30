@@ -137,3 +137,36 @@ int32_t snapfang_copy_png(const uint8_t *png, size_t png_len) {
 }
 
 void snapfang_open_terminal(void) {}
+
+// Not public, but the only way that needs no permission and leaves the saved settings alone.
+extern CGError CGSSetSymbolicHotKeyEnabled(int32_t key, bool is_enabled);
+
+// Cmd + Shift + 3, 4, and 5.
+static const int32_t system_keys[] = {28, 30, 184};
+static bool has_keys;
+
+// macOS would remember this until the user signs out, even after a quit.
+static void give_keys_back(void) {
+    if (!has_keys) return;
+    has_keys = false;
+    @autoreleasepool {
+        NSDictionary *saved = [[[NSUserDefaults alloc] initWithSuiteName:@"com.apple.symbolichotkeys"] dictionaryForKey:@"AppleSymbolicHotKeys"];
+        for (size_t i = 0; i < sizeof(system_keys) / sizeof(*system_keys); i++) {
+            // The ones the user turned off stay off.
+            NSNumber *is_on = saved[@(system_keys[i]).stringValue][@"enabled"];
+            CGSSetSymbolicHotKeyEnabled(system_keys[i], !is_on || is_on.boolValue);
+        }
+    }
+}
+
+void snapfang_take_keys(const uint8_t *keys, size_t keys_len) {
+    (void)keys;
+    static bool is_ready;
+    if (!keys_len) {
+        give_keys_back();
+        return;
+    }
+    if (!is_ready) is_ready = !atexit(give_keys_back);
+    has_keys = true;
+    for (size_t i = 0; i < sizeof(system_keys) / sizeof(*system_keys); i++) CGSSetSymbolicHotKeyEnabled(system_keys[i], false);
+}

@@ -13,6 +13,7 @@ pub extern service TraySys {
     fn trash(path: [u8]) -> i32 = "snapfang_trash"
     fn copy_png(png: [u8]) -> i32 = "snapfang_copy_png"
     fn open_terminal() = "snapfang_open_terminal"
+    fn take_keys(keys: [u8]) = "snapfang_take_keys"
 }
 
 /// What the tray can ask for, and what one Snapfang can ask of another.
@@ -60,8 +61,24 @@ fn poll_tray() -> Option<Request> needs { TraySys } {
 /// Lets a Snapfang that already runs answer `request`, if there is one to answer. Returns whether one runs.
 fn hand_over(request: Option<Request>) -> bool needs { TraySys } {
     let .Some(asked) = request else { return TraySys.send(NOTHING) != 0 }
+    TraySys.send(action_code(asked)) != 0
+}
+
+fn action_code(request: Request) -> i32 {
     for i in 0..ACTIONS.len() {
-        if ACTIONS[i].1 == asked { return TraySys.send(i.to_i32()) != 0 }
+        if ACTIONS[i].1 == request { return i.to_i32() }
     }
-    false
+    NOTHING
+}
+
+/// Takes the screenshot keys of the system while Snapfang runs, or gives them back.
+fn take_system_keys(is_on: bool) needs { TraySys } {
+    TraySys.take_keys(if is_on { system_keys_text(std.os.target()) } else { "" })
+}
+
+/// The system's keys as `TraySys.take_keys` reads them.
+fn system_keys_text(os: std.os.Os) -> str {
+    let text = ""
+    for (keys, mode) in system_keys(os) { text = "$text${action_code(.Capture(mode))} ${keys.code} ${keys.mods}\n" }
+    move text
 }

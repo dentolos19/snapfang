@@ -34,12 +34,16 @@ A frozen picture of the display covers the whole display. Dragging lights up the
 
 A small capsule with a red dot, the elapsed time, and Stop. It sits at the bottom middle of the display, or at the top middle when the bottom would be recorded and the system cannot hide it. It never takes the keyboard from the app in front.
 
+## Notification
+
+A small card in the bottom right corner with the capture, what happened to it, and what a click does. It shows for five seconds after a capture and never takes the keyboard from the app in front. The next capture closes it first.
+
 ## Behavior
 
-- The window hides before a capture and returns with the result. The settings can keep it on screen while a region is selected, or in the tray afterwards. It always returns when something went wrong.
+- The window hides before a capture and stays in the tray afterwards. A click on the notification opens it. The settings can turn the notification off, or keep the window on screen while a region is selected. The window returns by itself when something went wrong.
 - When the system starts Snapfang, only the tray icon shows. Without a tray, the window opens.
 - A right click opens a menu on a screenshot, a recording, a mark, and each capture. It selects what was clicked and offers only what works there.
-- New keys are pressed, not typed. They need Ctrl, Alt, or Cmd, or a function key, and two actions cannot share them.
+- New keys are pressed, not typed. They need Ctrl, Alt, or Cmd, or a function key, and two actions cannot share them. Keys taken over from the system show a lock and cannot be changed.
 - While recording, Record becomes a red Stop button with the elapsed time, and the other buttons are off.
 - Select takes the mark under the pointer, puts corner brackets around it, and moves it with a drag. A color recolors it, and Delete removes it.
 - The picture of a recording follows the handle that moved last. The arrow keys move that handle by a tenth of a second.

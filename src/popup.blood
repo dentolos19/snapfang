@@ -1,0 +1,53 @@
+/// The notification after a capture. A click on it opens the editor.
+namespace snapfang
+
+const POPUP_WIDTH: f32 = 268.0
+const POPUP_HEIGHT: f32 = 62.0
+
+/// How long the user has to click.
+const POPUP_MS: u64 = 5000
+
+/// Opens it in the bottom right corner of `display`, with the current shot in it.
+fn open_popup(display: Option<ui.DisplayMetrics>, mut s: State) -> Option<ui.Window> needs { ui.WaylandHost, ui.WindowHost } {
+    let .Some(at) = display else { return .None }
+    let .Some(shot) = s.shot() else { return .None }
+    let desk = desk_of(at)
+    let spot = ui.canvas.Pt.new(desk.x + desk.w - POPUP_WIDTH - PANEL_MARGIN, desk.y + desk.h - POPUP_HEIGHT - PANEL_MARGIN)
+    let margin: Option<i32> = .Some(PANEL_MARGIN.to_i32())
+    let edge = ui.WaylandOptions { layer: .Some(.Overlay), right: margin, bottom: margin }
+    let window = open_panel(at, "Snapfang Notification", ui.Size { w: POPUP_WIDTH, h: POPUP_HEIGHT }, spot, edge)
+    // Without a small copy, the icon of the capture stands in for it.
+    s.popup_picture = try {
+        let small = thumbnail(shot.image)?
+        window.upload_image(small.pixels.view_of(), small.w.to_u64(), small.h.to_u64())
+    } catch {
+        image.Error.PixelLimit { .. } | image.Error.Unsupported | image.Error.Malformed => ui.ImageId.none()
+    }
+    window.set_visible(true)
+    .Some(move window)
+}
+
+fn draw_popup(s: State, mut v: ui.View<Msg>) {
+    let .Some(shot) = s.shot() else { return }
+    let is_video = shot.clip is .Some(_)
+    let card = v.style(ui.Style {
+        bg: .Some(rgb(CHASSIS)), hover_bg: .Some(rgb(RAISED)), radius: 12.0, border_w: 1.0, border: .Some(rgb(EDGE)),
+    })
+    v.row("popup", ui.Box { style: card, w: .Fill, h: .Fill, gap: 12.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        let slot = v.style(ui.Style { bg: .Some(rgb(WELL)), radius: 6.0, clip_children: true })
+        v.row("slot", ui.Box { style: slot, align: .Center, justify: .Center, ..ui.Box.fixed(THUMB_WIDTH, THUMB_HEIGHT) }) { mut v =>
+            if s.popup_picture.is_none() {
+                draw_icon(mut v, if is_video { .Play } else { .Region }, 18.0, INK)
+            } else {
+                let scale = thumb_scale(shot.image)
+                v.image("picture", ui.Size { w: shot.image.w.to_f32() * scale, h: shot.image.h.to_f32() * scale }, s.popup_picture)
+            }
+        }
+        v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+            v.text("done", if is_video { "Recording saved" } else { "Copied to the clipboard" }, v.style(text_style(13.0, ui.FACE_SEMIBOLD, INK)))
+            v.text("next", if is_video { "Click to trim" } else { "Click to edit" }, v.style(text_style(12.0, ui.FACE_REGULAR, MUTED)))
+        }
+    }
+    v.on_click(.Ask(.Show))
+    v.describe_label(if is_video { "Recording saved. Click to trim." } else { "Copied to the clipboard. Click to edit." })
+}

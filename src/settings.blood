@@ -17,11 +17,12 @@ struct Shortcut {
 @derive(std.Json)
 struct Settings {
     is_hidden_for_region: bool = true
-    is_editor_shown: bool = true
-    is_copied: bool = false
+    is_popup_shown: bool = true
     /// Whether Snapfang starts in the tray when the user signs in.
     is_at_login: bool = false
-    /// In the order of `MODES`.
+    /// Whether `system_keys` take the place of `keys` where there are some.
+    has_system_keys: bool = false
+    /// The user's own, in the order of `MODES`.
     keys: Vec<Shortcut> = default_keys(std.os.target())
 }
 
@@ -34,6 +35,38 @@ fn default_keys(os: std.os.Os) -> Vec<Shortcut> {
     let first: u32 = if os is .Windows { 0x31 } else { 18 }
     let mods: u32 = if os is .MacOs { 10 } else { 3 }
     [Shortcut { code: first + i.to_u32(), name: "${i + 1}", mods } for i in 0..MODES.len()]
+}
+
+/// The screenshot keys of the system itself, and what Snapfang does instead. The first ones for a mode are shown.
+fn system_keys(os: std.os.Os) -> Vec<(Shortcut, Mode)> {
+    match os {
+        .MacOs => [
+            (Shortcut { code: 20u32, name: "3", mods: 3u32 }, .Screen),
+            (Shortcut { code: 21u32, name: "4", mods: 3u32 }, .Region),
+            (Shortcut { code: 23u32, name: "5", mods: 3u32 }, .RecordRegion),
+        ]
+        .Windows => [
+            (Shortcut { code: 0x53u32, name: "S", mods: 10u32 }, .Region),
+            (Shortcut { code: 0x2Cu32, name: "Print Screen", mods: 0u32 }, .Region),
+            (Shortcut { code: 0x2Cu32, name: "Print Screen", mods: 8u32 }, .Screen),
+            (Shortcut { code: 0x52u32, name: "R", mods: 10u32 }, .RecordRegion),
+        ]
+        _ => []
+    }
+}
+
+/// The keys of the system that stand in for the user's own.
+fn Settings.locked_keys(settings: Settings, os: std.os.Os, mode: Mode) -> Option<Shortcut> {
+    if !settings.has_system_keys { return .None }
+    for (keys, started) in system_keys(os) {
+        if started == mode { return .Some(keys.clone()) }
+    }
+    .None
+}
+
+/// The keys that start one of `MODES` right now.
+fn Settings.keys_for(settings: Settings, os: std.os.Os, i: u64) -> Shortcut {
+    settings.locked_keys(os, MODES[i]) ?? settings.keys[i].clone()
 }
 
 /// The keys that were pressed, if they can start a capture: a function key, or another key with more than Shift.
@@ -90,8 +123,10 @@ fn save_settings(settings: Settings) needs { std.sys.Env, std.sys.Fs } fails { F
 fn State.learn(mut s: State, move keys: Shortcut) {
     let .Some(at) = s.learning else { return }
     for i in 0..MODES.len() {
-        let other = s.settings.keys[i]
-        if i != at && other.code == keys.code && other.mods == keys.mods { s.notice = taken_by(i); return }
+        // The user's own keys come back once the system has its keys again.
+        for other in [s.settings.keys[i].clone(), s.settings.keys_for(std.os.target(), i)] {
+            if i != at && other.code == keys.code && other.mods == keys.mods { s.notice = taken_by(i); return }
+        }
     }
     s.notice = ""
     s.learning = .None
@@ -119,9 +154,12 @@ fn settings_panel(s: State, mut v: ui.View<Msg>) {
                 push_button(mut v, "done", ButtonSpec { label: "Done", look: .Raised }, .Configure)
             }
             toggle(mut v, "Hide this window while selecting a region", s.settings.is_hidden_for_region, .Flip(.HideForRegion))
-            toggle(mut v, "Show this window after a capture", s.settings.is_editor_shown, .Flip(.ShowEditor))
-            toggle(mut v, "Copy screenshots to the clipboard right away", s.settings.is_copied, .Flip(.Copy))
+            toggle(mut v, "Show a pop-up after a capture", s.settings.is_popup_shown, .Flip(.ShowPopup))
             toggle(mut v, "Start in the ${tray_name()} when you sign in", s.settings.is_at_login, .Flip(.AtLogin))
+            if !is_linux {
+                let keys = if std.os.target() is .MacOs { "Cmd + Shift + 3, 4, and 5 from macOS" } else { "Print Screen and Win + Shift + S from Windows" }
+                toggle(mut v, "Take over $keys", s.settings.has_system_keys, .Flip(.SystemKeys))
+            }
             v.rect("line", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(HAIRLINE)) }), h: .Fixed { pt: 1.0 } })
             v.row("keys", ui.Box { h: .Fixed { pt: PANEL_ROW }, align: .Center }) { mut v =>
                 let about = if is_linux { "Bind keys to these commands in your system settings" } else { "Keys that work from any app" }
@@ -152,6 +190,7 @@ fn toggle(mut v: ui.View<Msg>, label: str, is_on: bool, move msg: Msg) {
 fn keys_row(s: State, mut v: ui.View<Msg>, i: u64) {
     let (mode, name) = (MODES[i], ACTIONS[i].0)
     let is_learning = s.learning is .Some(at) && at == i
+    let is_locked = s.settings.locked_keys(std.os.target(), mode) is .Some(_)
     v.row_ix(i, ui.Box { h: .Fixed { pt: PANEL_ROW }, gap: 10.0, align: .Center }) { mut v =>
         draw_icon(mut v, mode.icon(), 16.0, if mode.is_recording() { TALLY } else { INK })
         v.text("name", name, v.style(text_style(13.0, ui.FACE_REGULAR, INK)))
@@ -160,16 +199,17 @@ fn keys_row(s: State, mut v: ui.View<Msg>, i: u64) {
         if !is_learning && !s.hotkeys.contains(mode) {
             v.text("taken", "Taken by another app", v.style(text_style(11.0, ui.FACE_REGULAR, MUTED)))
         }
+        if is_locked { draw_icon(mut v, .Lock, 13.0, MUTED) }
         let border = rgb(if is_learning { SHUTTER } else { HAIRLINE })
-        let style = v.style(ui.Style { bg: .Some(rgb(CHASSIS)), hover_bg: .Some(rgb(RAISED)), radius: 8.0, border_w: 1.0, border: .Some(border) })
+        let style = v.style(ui.Style { bg: .Some(rgb(CHASSIS)), hover_bg: if is_locked { .None } else { .Some(rgb(RAISED)) }, radius: 8.0, border_w: 1.0, border: .Some(border) })
         v.row("change", ui.Box { style, w: .Hug, h: .Fixed { pt: 30.0 }, gap: 4.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
             if is_learning {
                 v.text("wait", "Press new keys, or Escape", v.style(text_style(12.0, ui.FACE_MEDIUM, INK)))
             } else {
-                for cap in s.settings.keys[i].caps(std.os.target()) { key_cap(mut v, cap) }
+                for cap in s.settings.keys_for(std.os.target(), i).caps(std.os.target()) { key_cap(mut v, cap) }
             }
         }
-        v.on_click(.Learn(i))
         v.describe_label("Change the keys for $name")
+        if is_locked { v.describe(ui.DISABLED, "") } else { v.on_click(.Learn(i)) }
     }
 }

@@ -2,7 +2,7 @@
 namespace snapfang
 
 @derive(Copy, Eq)
-enum Icon { Region, Screen, Record, RecordRegion, Stop, Play, Undo, Select, Arrow, Box, Pen, Text, Redact, Crop, Delete, Settings }
+enum Icon { Region, Screen, Record, RecordRegion, Stop, Play, Undo, Select, Arrow, Box, Pen, Text, Redact, Crop, Delete, Settings, Lock }
 
 /// One line through `points`, on a grid of 16 by 16. A single point is a dot.
 struct IconLine {
@@ -56,6 +56,10 @@ fn Icon.lines(icon: Icon) -> Vec<IconLine> {
             IconLine { points: [(10.5, 5.0)], width: 5.0 },
             IconLine { points: [(2.0, 11.0), (14.0, 11.0)] },
             IconLine { points: [(5.5, 11.0)], width: 5.0 },
+        ]
+        .Lock => [
+            IconLine { points: [(3.5, 7.5), (12.5, 7.5), (12.5, 13.5), (3.5, 13.5), (3.5, 7.5)] },
+            IconLine { points: [(5.5, 7.0), (5.5, 4.5), (6.5, 2.8), (8.0, 2.3), (9.5, 2.8), (10.5, 4.5), (10.5, 7.0)] },
         ]
         .Select => [IconLine { points: [(3.0, 2.5), (13.0, 7.0), (8.5, 8.5), (6.5, 13.0), (3.0, 2.5)] }]
         .Arrow => [

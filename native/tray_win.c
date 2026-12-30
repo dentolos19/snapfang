@@ -209,3 +209,73 @@ void snapfang_open_terminal(void) {
     HANDLE screen = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     if (screen != INVALID_HANDLE_VALUE) SetStdHandle(STD_OUTPUT_HANDLE, screen);
 }
+
+static struct {
+    int code, key, mods;
+} taken[8];
+static int taken_count;
+static HANDLE hook_thread;
+static DWORD hook_thread_id;
+
+static bool is_held(int key) {
+    return GetAsyncKeyState(key) < 0;
+}
+
+static LRESULT CALLBACK on_key(int action, WPARAM w, LPARAM l) {
+    static int down;
+    const KBDLLHOOKSTRUCT *event = (const KBDLLHOOKSTRUCT *)l;
+    int key = (int)event->vkCode;
+    if (action != HC_ACTION) return CallNextHookEx(NULL, action, w, l);
+    // Other apps see neither the repeats nor the release of a key whose press they missed.
+    if (key == down) {
+        if (event->flags & LLKHF_UP) down = 0;
+        return 1;
+    }
+    if (event->flags & LLKHF_UP) return CallNextHookEx(NULL, action, w, l);
+    int mods = is_held(VK_CONTROL) | is_held(VK_SHIFT) << 1 | is_held(VK_MENU) << 2 | (is_held(VK_LWIN) || is_held(VK_RWIN)) << 3;
+    for (int i = 0; i < taken_count; i++) {
+        if (taken[i].key != key || taken[i].mods != mods) continue;
+        down = key;
+        // A key that means nothing keeps the Start menu closed when Win is let go,
+        // and lets Snapfang come to the front, which only the app with the last input may.
+        INPUT nothing[2] = {{.type = INPUT_KEYBOARD, .ki.wVk = 0xE8}, {.type = INPUT_KEYBOARD, .ki = {.wVk = 0xE8, .dwFlags = KEYEVENTF_KEYUP}}};
+        SendInput(2, nothing, sizeof(INPUT));
+        PostMessageW(window, SENT_CODE, (WPARAM)taken[i].code, 0);
+        return 1;
+    }
+    return CallNextHookEx(NULL, action, w, l);
+}
+
+// Windows waits for this at every key press, so it cannot share a thread with captures.
+static DWORD WINAPI watch_keys(void *ready) {
+    MSG message;
+    HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, on_key, GetModuleHandleW(NULL), 0);
+    // Also creates the queue that WM_QUIT is sent to.
+    PeekMessageW(&message, NULL, 0, 0, PM_NOREMOVE);
+    SetEvent(ready);
+    while (GetMessageW(&message, NULL, 0, 0) > 0) {}
+    if (hook) UnhookWindowsHookEx(hook);
+    return 0;
+}
+
+void snapfang_take_keys(const uint8_t *keys, size_t keys_len) {
+    if (hook_thread) {
+        PostThreadMessageW(hook_thread_id, WM_QUIT, 0, 0);
+        WaitForSingleObject(hook_thread, INFINITE);
+        CloseHandle(hook_thread);
+        hook_thread = NULL;
+    }
+    char text[256] = {0}, *next = text;
+    memcpy(text, keys, keys_len < sizeof(text) ? keys_len : sizeof(text) - 1);
+    for (taken_count = 0; taken_count < 8 && *next; taken_count++) {
+        taken[taken_count].code = (int)strtol(next, &next, 10);
+        taken[taken_count].key = (int)strtol(next, &next, 10);
+        taken[taken_count].mods = (int)strtol(next, &next, 10);
+        if (*next) next++;
+    }
+    if (!taken_count) return;
+    HANDLE ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    hook_thread = CreateThread(NULL, 0, watch_keys, ready, 0, &hook_thread_id);
+    if (hook_thread) WaitForSingleObject(ready, INFINITE);
+    CloseHandle(ready);
+}

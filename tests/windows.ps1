@@ -26,8 +26,11 @@ Remove-Item $out -Recurse -Force -ErrorAction Ignore
 New-Item $out -ItemType Directory -Force | Out-Null
 # Snapfang saves below this folder.
 $env:USERPROFILE = $out
+$env:APPDATA = Join-Path $out 'AppData'
+New-Item "$env:APPDATA/snapfang" -ItemType Directory -Force | Out-Null
+Set-Content "$env:APPDATA/snapfang/settings.json" '{"has_system_keys":true}'
 
-$CTRL, $SHIFT = 0x11, 0x10
+$CTRL, $SHIFT, $WIN = 0x11, 0x10, 0x5B
 $failed = 0
 
 function Check([string]$name, [bool]$isOk, [string]$detail = '') {
@@ -113,9 +116,23 @@ function Get-Strangers([string]$path, [System.Drawing.Rectangle]$area) {
     $count
 }
 
+# Clicks the notification after a capture, which is the only thing that shows until then.
+function Open-Notification([string]$name) {
+    Check "$name shows the notification" (Wait-Until { Test-Window 'Snapfang Notification' })
+    Check "$name keeps the window hidden" (-not (Test-Window 'Snapfang'))
+    Save-Screen "$name-notification"
+    $area = [Test.Native+Rect]::new()
+    [void][Test.Native]::GetWindowRect([Test.Native]::FindWindowW([NullString]::Value, 'Snapfang Notification'), [ref]$area)
+    Move-Pointer (($area.Left + $area.Right) / 2) (($area.Top + $area.Bottom) / 2)
+    Set-Button $true
+    Set-Button $false
+    Check "A click on the notification of $name opens the window" (Wait-Until { Test-Window 'Snapfang' })
+}
+
 function Save-Shot([string]$name, [int]$width, [int]$height) {
     $before = (Get-Saved 'png').Count
-    Check "$name opens the window" (Wait-Until { Test-Window 'Snapfang' })
+    Open-Notification $name
+    Check "$name is copied right away" ([System.Windows.Forms.Clipboard]::ContainsData('PNG'))
     Start-Sleep -Seconds 1
     Save-Screen "$name-window"
     [System.Windows.Forms.Clipboard]::Clear()
@@ -140,8 +157,9 @@ function Save-Shot([string]$name, [int]$width, [int]$height) {
 }
 
 function Test-Video([string]$name, [int]$before, [int]$width, [int]$height, [System.Drawing.Rectangle]$area) {
-    $isSaved = Wait-Until { (Get-Saved 'mp4').Count -gt $before -and (Test-Window 'Snapfang') }
+    $isSaved = Wait-Until { (Get-Saved 'mp4').Count -gt $before -and (Test-Window 'Snapfang Notification') }
     Check "$name is saved" $isSaved
+    Open-Notification $name
     Start-Sleep -Seconds 1
     Save-Screen "$name-window"
     if (-not $isSaved) { return }
@@ -186,13 +204,19 @@ $form = [System.Windows.Forms.Form]@{ Text = 'Backdrop'; FormBorderStyle = 'None
     Start-Sleep -Seconds 2
     Save-Screen 'start'
 
-    Send-Keys $CTRL, $SHIFT, 0x32
-    Start-Sleep -Seconds 3
+    [System.Windows.Forms.Clipboard]::Clear()
+    Send-Keys $WIN, 0x2C
     Save-Shot 'screen' $SCREEN_WIDTH $SCREEN_HEIGHT
 
-    Send-Keys $CTRL, $SHIFT, 0x31
+    Send-Keys 0x2C
     Select-Part
     Save-Shot 'region' $PART.Width $PART.Height
+
+    [System.Windows.Forms.Clipboard]::Clear()
+    # The keys that open the Snipping Tool otherwise.
+    Send-Keys $WIN, $SHIFT, 0x53
+    Select-Part
+    Save-Shot 'system-region' $PART.Width $PART.Height
 
     # The bottom middle, where the controls are.
     $spot = [System.Drawing.Rectangle]::new($SCREEN_WIDTH / 2 - 120, $SCREEN_HEIGHT - 160, 240, 120)
@@ -201,12 +225,13 @@ $form = [System.Windows.Forms.Form]@{ Text = 'Backdrop'; FormBorderStyle = 'None
     & $app record | Out-Null
     Check 'The controls open while recording' (Wait-Until { Test-Window 'Snapfang Controls' })
     Start-Sleep -Seconds 4
-    & $app record | Out-Null
+    # One of the user's own keys, which stays beside those of the system.
+    Send-Keys $CTRL, $SHIFT, 0x33
     Test-Video 'record' $before $SCREEN_WIDTH $SCREEN_HEIGHT $spot
     Check 'The controls close again' (-not (Test-Window 'Snapfang Controls'))
 
     $before = (Get-Saved 'mp4').Count
-    Send-Keys $CTRL, $SHIFT, 0x34
+    Send-Keys $WIN, $SHIFT, 0x52
     Select-Part
     Move-Pointer 20 20
     [void](Wait-Until { Test-Window 'Snapfang Controls' })

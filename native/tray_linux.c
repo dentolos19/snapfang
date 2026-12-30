@@ -363,3 +363,7 @@ int32_t snapfang_copy_png(const uint8_t *png, size_t png_len) {
 }
 
 void snapfang_open_terminal(void) {}
+
+void snapfang_take_keys(const uint8_t *keys, size_t keys_len) {
+    (void)keys, (void)keys_len;
+}
