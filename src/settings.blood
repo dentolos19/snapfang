@@ -30,9 +30,12 @@ struct Settings {
 const MAC_MODIFIERS: [(u32, str); 4] = [(8u32, "Ctrl"), (4u32, "Option"), (2u32, "Shift"), (1u32, "Cmd")]
 const OTHER_MODIFIERS: [(u32, str); 4] = [(1u32, "Ctrl"), (4u32, "Alt"), (2u32, "Shift"), (8u32, "Win")]
 
+/// Whether keys can work from any app. Only X11 lets apps on Linux ask for them, and Wayland leaves that to the user.
+fn has_global_keys(os: std.os.Os, has_x11: bool) -> bool { !(os is .Linux) || has_x11 }
+
 /// Ctrl + Shift + 1, 2, 3, and 4 as each system numbers its keys.
 fn default_keys(os: std.os.Os) -> Vec<Shortcut> {
-    let first: u32 = if os is .Windows { 0x31 } else { 18 }
+    let first: u32 = if os is .MacOs { 18 } else { 0x31 }
     let mods: u32 = if os is .MacOs { 10 } else { 3 }
     [Shortcut { code: first + i.to_u32(), name: "${i + 1}", mods } for i in 0..MODES.len()]
 }
@@ -73,16 +76,19 @@ fn Settings.keys_for(settings: Settings, os: std.os.Os, i: u64) -> Shortcut {
 fn pressed_keys(os: std.os.Os, event: ui.engine.HostEvent) -> Option<Shortcut> {
     if event.kind != ui.engine.EV_KEY { return .None }
     let (mods, key) = (event.mods & 15u32, event.a.to_u32())
-    // macOS numbers its keys by their place, which only the event knows.
+    // macOS numbers its keys by their place, which only the event knows. Linux saves the KeySym of X11.
     if key >= 0xF704u32 && key <= 0xF70Fu32 {
         let n = key - 0xF703u32
-        return .Some(Shortcut { code: if os is .Windows { 0x6Fu32 + n } else { event.b.to_u32() }, name: "F$n", mods })
+        let code = match os { .Windows => 0x6Fu32 + n, .Linux => 0xFFBDu32 + n, _ => event.b.to_u32() }
+        return .Some(Shortcut { code, name: "F$n", mods })
     }
     let is_letter = key >= 97u32 && key <= 122u32
     let is_plain = is_letter || (key >= 48u32 && key <= 57u32)
     if (mods & 13u32) == 0u32 || key <= 32u32 || key == 127u32 || key >= 0xF700u32 || (os is .Windows && !is_plain) { return .None }
+    // Only up to here is a KeySym the same as its character.
+    if os is .Linux && key > 0xFFu32 { return .None }
     let upper = if is_letter { key - 32u32 } else { key }
-    .Some(Shortcut { code: if os is .Windows { upper } else { event.b.to_u32() }, name: std.text.from_scalar(upper), mods })
+    .Some(Shortcut { code: if os is .MacOs { event.b.to_u32() } else { upper }, name: std.text.from_scalar(upper), mods })
 }
 
 /// What to press, one key at a time.
@@ -104,12 +110,17 @@ fn settings_folder() -> str needs { std.sys.Env } fails { Failed } {
     std.path.join(folder, "snapfang")
 }
 
+/// Whether there are keys for every mode. Older versions saved numbers of macOS on Linux, which no KeySym is as low as.
+fn are_keys_usable(os: std.os.Os, keys: Vec<Shortcut>) -> bool {
+    keys.len() == MODES.len() && !(os is .Linux && keys.any { it => it.code < 0x20u32 })
+}
+
 /// The saved settings, or the defaults when there are none that can be read.
 fn load_settings() -> Settings needs { std.sys.Env, std.sys.Fs } {
     let found = try { std.json.decode<Settings>(std.sys.Fs.read_text(std.path.join(settings_folder()?, SETTINGS_FILE))?)? } catch {
         Failed { .. } | std.sys.IoError { .. } | std.Malformed | std.json.Bad { .. } => Settings {}
     }
-    if found.keys.len() != MODES.len() { found.keys = default_keys(std.os.target()) }
+    if !are_keys_usable(std.os.target(), found.keys) { found.keys = default_keys(std.os.target()) }
     move found
 }
 
@@ -134,6 +145,19 @@ fn State.learn(mut s: State, move keys: Shortcut) {
     s.is_unsaved = true
 }
 
+/// Takes what was chosen in the tray, which on X11 is also where keys come from. A key that is pressed while new ones
+/// are being chosen only says who has it.
+fn State.hear(mut s: State, os: std.os.Os, request: Request) {
+    if os is .Linux && s.has_keys && s.learning is .Some(at) && request is .Capture(mode) {
+        for i in 0..MODES.len() {
+            if MODES[i] != mode { continue }
+            if i == at { s.learning = .None } else { s.notice = taken_by(i) }
+        }
+    } else {
+        s.request = .Some(request)
+    }
+}
+
 fn taken_by(i: u64) -> str { "${ACTIONS[i].0} already uses these keys." }
 
 const PANEL_WIDTH: f32 = 540.0
@@ -141,7 +165,6 @@ const PANEL_WIDTH: f32 = 540.0
 const PANEL_ROW: f32 = 34.0
 
 fn settings_panel(s: State, mut v: ui.View<Msg>) {
-    let is_linux = std.os.target() is .Linux
     let style = v.style(ui.Style {
         bg: .Some(rgb(CHASSIS)), radius: 13.0, border_w: 1.0, border: .Some(rgb(EDGE)), pad: ui.Insets.xy(18.0, 12.0),
         shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.4,
@@ -156,16 +179,16 @@ fn settings_panel(s: State, mut v: ui.View<Msg>) {
             toggle(mut v, "Hide this window while selecting a region", s.settings.is_hidden_for_region, .Flip(.HideForRegion))
             toggle(mut v, "Show a pop-up after a capture", s.settings.is_popup_shown, .Flip(.ShowPopup))
             toggle(mut v, "Start in the ${tray_name()} when you sign in", s.settings.is_at_login, .Flip(.AtLogin))
-            if !is_linux {
+            if !system_keys(std.os.target()).is_empty() {
                 let keys = if std.os.target() is .MacOs { "Cmd + Shift + 3, 4, and 5 from macOS" } else { "Print Screen and Win + Shift + S from Windows" }
                 toggle(mut v, "Take over $keys", s.settings.has_system_keys, .Flip(.SystemKeys))
             }
             v.rect("line", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(HAIRLINE)) }), h: .Fixed { pt: 1.0 } })
             v.row("keys", ui.Box { h: .Fixed { pt: PANEL_ROW }, align: .Center }) { mut v =>
-                let about = if is_linux { "Bind keys to these commands in your system settings" } else { "Keys that work from any app" }
+                let about = if s.has_keys { "Keys that work from any app" } else { "Bind keys to these commands in your system settings" }
                 v.text("text", about, v.style(text_style(12.0, ui.FACE_REGULAR, MUTED)))
                 v.space()
-                if !is_linux { push_button(mut v, "reset", ButtonSpec { label: "Reset Keys", look: .Raised }, .ResetKeys) }
+                if s.has_keys { push_button(mut v, "reset", ButtonSpec { label: "Reset Keys", look: .Raised }, .ResetKeys) }
             }
             for i in 0..MODES.len() { keys_row(s, mut v, i) }
         }
@@ -195,7 +218,7 @@ fn keys_row(s: State, mut v: ui.View<Msg>, i: u64) {
         draw_icon(mut v, mode.icon(), 16.0, if mode.is_recording() { TALLY } else { INK })
         v.text("name", name, v.style(text_style(13.0, ui.FACE_REGULAR, INK)))
         v.space()
-        if std.os.target() is .Linux { key_cap(mut v, "snapfang ${mode.command()}"); return }
+        if !s.has_keys { key_cap(mut v, "snapfang ${mode.command()}"); return }
         if !is_learning && !s.hotkeys.contains(mode) {
             v.text("taken", "Taken by another app", v.style(text_style(11.0, ui.FACE_REGULAR, MUTED)))
         }

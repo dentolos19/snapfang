@@ -83,10 +83,11 @@ fn retreat(mut window: ui.Window, mut s: State) needs { ui.WindowHost } {
 /// Runs the main window and the tray once. Returns whether the app goes on.
 fn step(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State) -> bool needs { TraySys, ui.WindowHost } {
     // Nobody sees a hidden window, so it can rest longer. Keys still wake it at once,
-    // except those of Windows itself, which come through the tray.
+    // except those of Windows itself and of X11, which come through the tray.
+    let os = std.os.target()
     let wait_ms: u64 = if s.is_visible || s.recording is .Some(_) {
         12
-    } else if std.os.target() is .Windows && s.settings.has_system_keys { 16 } else { 100 }
+    } else if (os is .Windows && s.settings.has_system_keys) || (os is .Linux && s.has_keys) { 16 } else { 100 }
     step_within(mut window, mut scene, mut s, wait_ms)
 }
 
@@ -104,7 +105,10 @@ fn step_within(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, wa
         .Closed => if has_tray() { retreat(mut window, mut s) } else { return false }
         .Quit => return false
     }
-    if poll_tray() is .Some(request) { s.request = .Some(request) }
+    if poll_tray() is .Some(request) {
+        s.hear(std.os.target(), request)
+        scene.invalidate()
+    }
     true
 }
 
@@ -331,6 +335,7 @@ fn bind_keys(mut window: ui.Window, mut s: State) needs { TraySys, ui.WindowHost
     for i in 0..MODES.len() { let _ = window.unregister_hotkey(hotkey_id(i)) }
     take_system_keys(s.settings.has_system_keys)
     let os = std.os.target()
+    if os is .Linux { s.hotkeys = bind_x11_keys(s.settings); return }
     for i in 0..MODES.len() {
         let keys = s.settings.keys_for(os, i)
         // Windows never gives its own to an app that asks this way, so they come through the tray.
@@ -362,6 +367,7 @@ fn run(start: Option<Request>)
     needs { TraySys, std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WaylandHost, ui.WindowHost }
 {
     let s = State { is_visible: start is .Some(.Show), settings: load_settings() }
+    s.has_keys = has_global_keys(std.os.target(), TraySys.has_x11_keys() != 0)
     if !s.is_visible { s.request = start }
     let window = ui.Window.open(1080.0, 740.0, "Snapfang", .Dark, .Standard {
         start_hidden: !s.is_visible, unified_toolbar: std.os.target() is .MacOs, min_w_pt: 760.0, min_h_pt: 480.0,

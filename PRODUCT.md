@@ -27,7 +27,7 @@ People who explain things with pictures and short videos, and who switch between
 - Captures and recordings show the display the pointer is on. On Windows, recordings use Desktop Duplication on any graphics card, falling back to GDI in virtual machines or remote sessions where frames can be missed.
 - With several displays, Linux captures and recordings contain all of them.
 - Linux cannot hide a window from recorders. The controls appear there only when they fit outside the recorded region, and otherwise the tray stops the recording.
-- Linux keys are set in the system settings, because Blood cannot register them there.
+- On Linux with X11, the keys work like on macOS and Windows. With Wayland, they are set in the system settings, because apps cannot ask for them there.
 
 ### Out of Scope
 

@@ -569,11 +569,81 @@ test "keys are saved as each system numbers them, and only with more than Shift"
         assert pressed_keys(.MacOs, key_event(key, 0, mods)) is .None
     }
     assert default_keys(.Windows)[3].code == 0x34u32 && default_keys(.MacOs)[3].code == 21u32
-    // Blood calls Ctrl on Windows what it calls Cmd on a Mac.
-    for os in [std.os.Os.MacOs, std.os.Os.Windows] {
+    // Blood calls Ctrl on Windows and Linux what it calls Cmd on a Mac.
+    for os in [std.os.Os.MacOs, std.os.Os.Windows, std.os.Os.Linux] {
         let caps = default_keys(os)[0].caps(os)
         assert caps.len() == 3 && caps[0] == "Ctrl" && caps[1] == "Shift" && caps[2] == "1"
     }
+}
+
+test "keys on Linux are saved as X11 names them" {
+    for (key, code, name) in [
+        (107u32, 0x4Bu32, "K"), (97u32, 0x41u32, "A"), (122u32, 0x5Au32, "Z"), (48u32, 0x30u32, "0"), (57u32, 0x39u32, "9"),
+        (59u32, 0x3Bu32, ";"), (0xE9u32, 0xE9u32, "é"), (0xF704u32, 0xFFBEu32, "F1"), (0xF70Fu32, 0xFFC9u32, "F12"),
+    ] {
+        // Linux leaves the second number of the event empty.
+        assert pressed_keys(.Linux, key_event(key, 0, 3u32)) is .Some(keys) && keys.code == code && keys.name == name && keys.mods == 3u32
+    }
+    // Shift alone, Escape, an arrow, and a letter whose KeySym is not its character.
+    for (key, mods) in [(107u32, 2u32), (27u32, 1u32), (0xF700u32, 1u32), (0x436u32, 1u32)] {
+        assert pressed_keys(.Linux, key_event(key, 0, mods)) is .None
+    }
+    let keys = default_keys(.Linux)
+    assert keys_text([(keys[i].clone(), MODES[i]) for i in 0..MODES.len()]) == "0 49 3\n1 50 3\n2 51 3\n3 52 3\n"
+    // Older versions saved the numbers of macOS, and showed none of them.
+    assert are_keys_usable(.Linux, keys) && !are_keys_usable(.Linux, default_keys(.MacOs)) && are_keys_usable(.MacOs, default_keys(.MacOs))
+    assert !are_keys_usable(.Linux, [])
+    assert has_global_keys(.Linux, true) && !has_global_keys(.Linux, false)
+    assert has_global_keys(.MacOs, false) && has_global_keys(.Windows, false)
+}
+
+test "X11 offers keys to change, and Wayland shows the commands" {
+    provide { ui.WindowHost } {
+        for has_keys in [true, false] {
+            let s = State { has_keys, hotkeys: [.Region] }
+            let window = ui.Window.open(1080.0, 740.0, "", .Dark, ui.SurfaceMode.Headless {})
+            let scene = ui.Scene.new<Msg>(1080.0, 740.0)
+            frame(mut scene, mut window, s)
+            // Only keys that can change need the menu of a capture button.
+            click(mut scene, mut window, mut s, 400.0, 330.0, .Right)
+            assert (s.menu is .Some(open) && open.place is .Capture(.Region)) == has_keys
+            s.menu = .None
+            let _ = update(mut s, .Configure, ui.Cmds.new<Msg>())
+            scene.invalidate()
+            frame(mut scene, mut window, s)
+            let above: f32 = if system_keys(std.os.target()).is_empty() { 5.0 } else { 6.0 }
+            let top = BAR_HEIGHT + 1.0 + (740.0 - BAR_HEIGHT - 1.0 - PANEL_ROW * (above + 4.0) - 27.0) / 2.0 + 13.0
+            // The second one was refused, and can change all the same.
+            for i in [0u64, 1u64] {
+                click(mut scene, mut window, mut s, 760.0, top + PANEL_ROW * (above + i.to_f32() + 0.5) + 1.0, .Left)
+                assert (s.learning is .Some(at) && at == i) == has_keys
+            }
+            // Reset Keys, at the end of the row above them.
+            s.learning = .None
+            s.settings.keys[0].name = "F5"
+            click(mut scene, mut window, mut s, 760.0, top + PANEL_ROW * (above - 0.5) + 1.0, .Left)
+            assert (s.settings.keys[0].name == "1") == has_keys
+            window.close()
+        }
+    }
+}
+
+test "keys of X11 start a capture, but not while new ones are chosen" {
+    let s = State { has_keys: true }
+    s.hear(.Linux, .Capture(.Screen))
+    assert s.request is .Some(.Capture(.Screen))
+    s = State { has_keys: true, learning: .Some(0) }
+    s.hear(.Linux, .Capture(.Screen))
+    assert s.request is .None && s.learning is .Some(0) && s.notice.contains("Capture Screen")
+    // Its own keys stay as they are.
+    s.hear(.Linux, .Capture(.Region))
+    assert s.request is .None && s.learning is .None
+    // The tray still quits, and other systems report keys without it.
+    s = State { has_keys: true, learning: .Some(0) }
+    s.hear(.Linux, .Quit)
+    assert s.request is .Some(.Quit)
+    s.hear(.MacOs, .Capture(.Screen))
+    assert s.request is .Some(.Capture(.Screen))
 }
 
 test "the settings survive a restart, and a damaged file means the defaults" {

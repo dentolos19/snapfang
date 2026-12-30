@@ -24,6 +24,8 @@ pub extern service TraySys {
     fn video_frame(mut into: [u8], mut at: f64) -> i32 = "snapfang_video_frame"
     fn video_close() = "snapfang_video_close"
     fn take_keys(keys: [u8]) = "snapfang_take_keys"
+    fn has_x11_keys() -> i32 = "snapfang_has_x11_keys"
+    fn bind_x11_keys(keys: [u8]) -> u32 = "snapfang_bind_x11_keys"
 }
 
 /// What the tray can ask for, and what one Snapfang can ask of another.
@@ -87,8 +89,17 @@ fn take_system_keys(is_on: bool) needs { TraySys } {
 }
 
 /// The system's keys as `TraySys.take_keys` reads them.
-fn system_keys_text(os: std.os.Os) -> str {
+fn system_keys_text(os: std.os.Os) -> str { keys_text(system_keys(os)) }
+
+/// Keys and what they start, as `TraySys` reads them.
+fn keys_text(all: Vec<(Shortcut, Mode)>) -> str {
     let text = ""
-    for (keys, mode) in system_keys(os) { text = "$text${action_code(.Capture(mode))} ${keys.code} ${keys.mods}\n" }
+    for (keys, mode) in all { text = "$text${action_code(.Capture(mode))} ${keys.code} ${keys.mods}\n" }
     move text
+}
+
+/// Takes the user's own keys on X11, where Blood cannot register them. Returns the modes that got theirs.
+fn bind_x11_keys(settings: Settings) -> Vec<Mode> needs { TraySys } {
+    let bound = TraySys.bind_x11_keys(keys_text([(settings.keys[i].clone(), MODES[i]) for i in 0..MODES.len()]))
+    [MODES[i] for i in 0..MODES.len() if (bound & (1u32 << i.to_u32())) != 0u32]
 }

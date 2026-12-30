@@ -307,3 +307,11 @@ void snapfang_take_keys(const uint8_t *keys, size_t keys_len) {
     if (hook_thread) WaitForSingleObject(ready, INFINITE);
     CloseHandle(ready);
 }
+
+// Blood registers keys here. Only Linux needs these.
+int32_t snapfang_has_x11_keys(void) { return 0; }
+
+uint32_t snapfang_bind_x11_keys(const uint8_t *keys, size_t keys_len) {
+    (void)keys, (void)keys_len;
+    return 0;
+}

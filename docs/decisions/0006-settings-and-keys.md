@@ -1,6 +1,6 @@
 # 0006. Settings and Keys of the User's Own
 
-- Status: Accepted
+- Status: Accepted, with the missing keys on Linux with X11 superseded by 0018
 - Date: 2026-12-30
 
 ## Context

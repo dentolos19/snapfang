@@ -34,6 +34,12 @@ void snapfang_open_terminal(void);
 // macOS only stops answering its own. Windows has to be asked for each press: every line of `keys` is the code to poll,
 // the key, and the modifiers, which are Ctrl 1, Shift 2, Alt 4, and Win 8.
 void snapfang_take_keys(const uint8_t *keys, size_t keys_len);
+// Whether Linux runs on X11 and has Xlib, so that keys can work from any app. Other systems have keys of Blood.
+int32_t snapfang_has_x11_keys(void);
+// Takes these keys on X11 until the app quits, in place of those from the last call. Every line of `keys` is the code to
+// poll, the KeySym, and the modifiers, which are the same as above. Returns a bit for each line, from the lowest up,
+// that is set unless another app has the key.
+uint32_t snapfang_bind_x11_keys(const uint8_t *keys, size_t keys_len);
 // Starts to record an area of the desktop of Windows, in pixels, to an MP4. An empty area is the display of the pointer.
 // Other systems use a tool.
 void snapfang_record_start(const uint8_t *path, size_t path_len, int32_t x, int32_t y, int32_t w, int32_t h);

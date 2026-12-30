@@ -102,6 +102,8 @@ struct MenuItem {
 pub enum Choice { HideForRegion, ShowPopup, AtLogin, SystemKeys }
 
 pub struct State {
+    /// Whether keys can work from any app here. Without them, the user binds keys to the commands.
+    has_keys: bool = has_global_keys(std.os.target(), false)
     /// The modes whose hotkey the system gave us.
     hotkeys: Vec<Mode> = []
     /// Whether the window is open and not only in the tray.
@@ -490,15 +492,15 @@ fn capture_buttons(s: State, mut v: ui.View<Msg>, is_compact: bool) {
                 )
             }
             push_button(mut v, mode.name(), spec, .Ask(request))
-            capture_menu(mut v, mode)
+            capture_menu(s, mut v, mode)
         }
     }
 }
 
 /// Lets a right click on what was just drawn open the menu of `mode`.
-fn capture_menu(mut v: ui.View<Msg>, mode: Mode) {
-    // Linux has no keys to change.
-    if !(std.os.target() is .Linux) { v.on_input { move e => right_click(e, .Capture(mode)) } }
+fn capture_menu(s: State, mut v: ui.View<Msg>, mode: Mode) {
+    // Without keys there are none to change.
+    if s.has_keys { v.on_input { move e => right_click(e, .Capture(mode)) } }
 }
 
 fn right_click(e: ui.InputEvent, place: Place) -> ui.Reply<Msg> {
@@ -570,9 +572,11 @@ fn launcher(s: State, mut v: ui.View<Msg>) {
                 }
             }
         }
-        // Blood cannot register keys on Linux, but every Linux desktop can bind a key to a command.
-        let tip = if std.os.target() is .Linux {
+        let tip = if !s.has_keys {
             "To capture from any app, bind keys to these commands in your system settings."
+        } else if std.os.target() is .Linux {
+            // Some desktops have no tray, and closing the window quits there.
+            "The keys work from any app while Snapfang is open or in the ${tray_name()}."
         } else {
             "The keys work from any app. Closing this window keeps Snapfang in the ${tray_name()}."
         }
@@ -595,7 +599,7 @@ fn cell(s: State, mut v: ui.View<Msg>, i: u64) {
             v.space()
             if s.hotkeys.contains(mode) {
                 for cap in s.settings.keys_for(std.os.target(), i).caps(std.os.target()) { key_cap(mut v, cap) }
-            } else if std.os.target() is .Linux {
+            } else if !s.has_keys {
                 key_cap(mut v, "snapfang ${mode.command()}")
             } else {
                 v.text("taken", "Key taken by another app", v.style(text_style(11.0, ui.FACE_REGULAR, MUTED)))
@@ -606,7 +610,7 @@ fn cell(s: State, mut v: ui.View<Msg>, i: u64) {
         v.text("about", ABOUT[i], v.style(text_style(12.0, ui.FACE_REGULAR, MUTED)))
     }
     if is_off { v.describe(ui.DISABLED, "") } else { v.on_click(.Ask(.Capture(mode))) }
-    capture_menu(mut v, mode)
+    capture_menu(s, mut v, mode)
 }
 
 fn key_cap(mut v: ui.View<Msg>, text: str) {

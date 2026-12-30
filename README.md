@@ -24,16 +24,16 @@ It is written in [Blood](https://github.com/anomalyco/blood) and uses the captur
 
 ## Shortcuts
 
-| Action        | macOS and Windows  | Command                  |
+| Action        | Keys               | Command                  |
 | ------------- | ------------------ | ------------------------ |
 | Region        | `Ctrl + Shift + 1` | `snapfang region`        |
 | Screen        | `Ctrl + Shift + 2` | `snapfang screen`        |
 | Record        | `Ctrl + Shift + 3` | `snapfang record`        |
 | Record Region | `Ctrl + Shift + 4` | `snapfang record-region` |
 
-These are the default keys, and you can change them in the settings. They work while Snapfang is open or in the tray. On Linux, bind your own keys to the commands in the system settings. The key or command of either recording also stops the one that runs.
+These are the default keys, and you can change them in the settings. They work while Snapfang is open or in the tray. On Linux with Wayland, bind your own keys to the commands in the system settings instead. The key or command of either recording also stops the one that runs.
 
-Snapfang can also take over the screenshot keys of the system. Turn that on in the settings. They then replace your own keys for the same actions, and you cannot change them. Everything goes back when you turn it off, and the system also gets its keys back when you quit Snapfang.
+On macOS and Windows, Snapfang can also take over the screenshot keys of the system. Turn that on in the settings. They then replace your own keys for the same actions, and you cannot change them. Everything goes back when you turn it off, and the system also gets its keys back when you quit Snapfang.
 
 | System  | Keys                              | Action         |
 | ------- | --------------------------------- | -------------- |
@@ -64,6 +64,7 @@ In the window, press `S`, `A`, `B`, `P`, `T`, `R`, or `C` for Select, Arrow, Box
 - **Linux, Recording**: `gpu-screen-recorder`, `wf-recorder` (Wayland), or `ffmpeg` (X11)
 - **Linux, Playing and Trimming**: `ffmpeg`
 - **Linux, Clipboard**: `wl-clipboard` (Wayland) or `xclip` (X11)
+- **Linux, Keys**: `libX11`, which every desktop with X11 has
 - **Linux, Deleting Files**: `gio`, which most desktops have
 - **Linux, Tray**: On GNOME, the AppIndicator extension
 - **Linux, Building**: Clang 19 or newer, a Vulkan driver, [`wgpu-native`](https://github.com/gfx-rs/wgpu-native) 29 in `/usr/local`, and the development packages in [`action.yml`](.github/actions/setup/action.yml). Without them the app builds but cannot open a window

@@ -402,3 +402,11 @@ int32_t snapfang_video_peek(const uint8_t *path, size_t path_len, double at, int
     (void)path, (void)path_len, (void)at, (void)w, (void)h, (void)seconds;
     return 0;
 }
+
+// Blood registers keys here. Only Linux needs these.
+int32_t snapfang_has_x11_keys(void) { return 0; }
+
+uint32_t snapfang_bind_x11_keys(const uint8_t *keys, size_t keys_len) {
+    (void)keys, (void)keys_len;
+    return 0;
+}

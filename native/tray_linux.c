@@ -1,13 +1,21 @@
-// The tray icon is a StatusNotifierItem and its menu a com.canonical.dbusmenu, both over D-Bus.
-#define _POSIX_C_SOURCE 200809L
+// The tray icon is a StatusNotifierItem and its menu a com.canonical.dbusmenu, both over D-Bus. The keys come from X11.
+#define _GNU_SOURCE
 #include "tray.h"
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+// The thread that waits for keys writes it too.
+static _Atomic int32_t chosen = -1;
 
 #if __has_include(<dbus/dbus.h>) && __has_include(<dbus/dbus-arch-deps.h>)
 #include <dbus/dbus.h>
-#include <stdbool.h>
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 
 // Asks Blood to link libdbus, which package.blood lists as optional.
 static const char dbus_library[] __attribute__((used, section(".blood.deplibs"), aligned(1))) = "dbus-1";
@@ -24,7 +32,6 @@ static const char dbus_library[] __attribute__((used, section(".blood.deplibs"),
 #define FIRST_SEPARATOR 1000
 
 static DBusConnection *bus;
-static int32_t chosen = -1;
 static bool is_shown;
 static bool is_recording;
 static char tip[96] = "Snapfang";
@@ -330,9 +337,7 @@ int32_t snapfang_tray_poll(void) {
         for (DBusMessage *message; (message = dbus_connection_pop_message(bus)); dbus_message_unref(message)) handle(message);
         dbus_connection_flush(bus);
     }
-    int32_t code = chosen;
-    chosen = -1;
-    return code;
+    return atomic_exchange(&chosen, -1);
 }
 
 #else
@@ -343,8 +348,181 @@ int32_t snapfang_tray_is_shown(void) { return 0; }
 void snapfang_tray_set(const uint8_t *menu, size_t menu_len, const uint8_t *title, size_t title_len, int32_t is_recording) {
     (void)menu, (void)menu_len, (void)title, (void)title_len, (void)is_recording;
 }
-int32_t snapfang_tray_poll(void) { return -1; }
+int32_t snapfang_tray_poll(void) { return atomic_exchange(&chosen, -1); }
 #endif
+
+// Keys that work from any app on X11. Loading Xlib by hand and the shape of its types are adapted from SpatterShot,
+// https://github.com/ahmethacibalgil/spattershot, MIT License, Copyright (c) 2026 Ahmet Faruk Hacıbalgil.
+typedef struct _XDisplay Display;
+typedef union {
+    int type;
+    struct {
+        int type;
+        unsigned long serial;
+        int send_event;
+        Display *display;
+        unsigned long window, root, subwindow, time;
+        int x, y, x_root, y_root;
+        unsigned int state, keycode;
+        int same_screen;
+    } key;
+    long pad[24];
+} XEvent;
+typedef int (*ErrorHandler)(Display *, void *);
+
+enum { KEY_PRESS = 2, KEY_RELEASE = 3 };
+enum { SHIFT = 1 << 0, CAPS_LOCK = 1 << 1, CONTROL = 1 << 2, ALT = 1 << 3, NUM_LOCK = 1 << 4, SUPER = 1 << 6, ANY_MODIFIER = 1 << 15 };
+
+static struct {
+    Display *(*open)(const char *);
+    int (*close)(Display *);
+    unsigned long (*root)(Display *);
+    unsigned char (*keycode)(Display *, unsigned long);
+    int (*grab)(Display *, int, unsigned int, unsigned long, int, int, int);
+    int (*ungrab)(Display *, int, unsigned int, unsigned long);
+    int (*pending)(Display *);
+    int (*next)(Display *, XEvent *);
+    int (*sync)(Display *, int);
+    int (*socket)(Display *);
+    int (*join_repeats)(Display *, int, int *);
+    ErrorHandler (*on_error)(ErrorHandler);
+} x11;
+
+// Only one thread uses it at a time: `watcher` while that runs, and otherwise the one that starts and stops it.
+static Display *display;
+static struct { int32_t code; unsigned int keycode, mods; } grabs[8];
+static int grab_count;
+static pthread_t watcher;
+static bool is_watching;
+static int wake[2];
+static bool is_refused;
+
+static int on_refusal(Display *from, void *error) {
+    (void)error;
+    if (from == display) is_refused = true;
+    return 0;
+}
+
+static void *watch_keys(void *nothing) {
+    (void)nothing;
+    unsigned int held = 0;
+    struct pollfd from[2] = {{.fd = x11.socket(display), .events = POLLIN}, {.fd = wake[0], .events = POLLIN}};
+    for (;;) {
+        // Xlib may already have read events that the socket no longer shows.
+        while (x11.pending(display)) {
+            XEvent event;
+            x11.next(display, &event);
+            if (event.type == KEY_RELEASE && event.key.keycode == held) held = 0;
+            // A held key repeats, and would stop the recording it has just started.
+            if (event.type != KEY_PRESS || event.key.keycode == held) continue;
+            // The rest of the state is Caps Lock, Num Lock, the mouse buttons, and the layout.
+            unsigned int mods = event.key.state & (SHIFT | CONTROL | ALT | SUPER);
+            for (int i = 0; i < grab_count; i++) {
+                if (grabs[i].keycode != event.key.keycode || grabs[i].mods != mods) continue;
+                held = grabs[i].keycode;
+                chosen = grabs[i].code;
+            }
+        }
+        if (poll(from, 2, -1) < 0) continue;
+        if (from[1].revents) {
+            char byte;
+            if (read(wake[0], &byte, 1) == 1) return NULL;
+        }
+        if (from[0].revents & (POLLERR | POLLHUP)) {
+            // Xlib would end the app when it is used without its server.
+            display = NULL;
+            return NULL;
+        }
+    }
+}
+
+static void stop_watching(void) {
+    if (!is_watching) return;
+    if (write(wake[1], "", 1) == 1) pthread_join(watcher, NULL);
+    is_watching = false;
+}
+
+static void close_x11(void) {
+    // Xlib ends the app from the thread that notices a lost server.
+    if (is_watching && pthread_equal(pthread_self(), watcher)) return;
+    stop_watching();
+    if (!display) return;
+    x11.ungrab(display, 0, ANY_MODIFIER, x11.root(display));
+    x11.close(display);
+    display = NULL;
+}
+
+int32_t snapfang_has_x11_keys(void) {
+    static bool is_tried, is_found;
+    if (is_tried) return is_found;
+    is_tried = true;
+    // On Wayland, X11 only sees the keys of X11 apps. Blood opens its window by the same rule.
+    const char *wayland = getenv("WAYLAND_DISPLAY");
+    if (wayland && wayland[0]) return 0;
+    void *library = dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
+    if (!library) library = dlopen("libX11.so", RTLD_NOW | RTLD_LOCAL);
+    if (!library) return 0;
+    if (!(x11.open = dlsym(library, "XOpenDisplay")) || !(x11.close = dlsym(library, "XCloseDisplay"))
+        || !(x11.root = dlsym(library, "XDefaultRootWindow")) || !(x11.keycode = dlsym(library, "XKeysymToKeycode"))
+        || !(x11.grab = dlsym(library, "XGrabKey")) || !(x11.ungrab = dlsym(library, "XUngrabKey"))
+        || !(x11.pending = dlsym(library, "XPending")) || !(x11.next = dlsym(library, "XNextEvent"))
+        || !(x11.sync = dlsym(library, "XSync")) || !(x11.socket = dlsym(library, "XConnectionNumber"))
+        || !(x11.join_repeats = dlsym(library, "XkbSetDetectableAutoRepeat"))
+        || !(x11.on_error = dlsym(library, "XSetErrorHandler"))) return 0;
+    if (pipe2(wake, O_CLOEXEC) != 0) return 0;
+    display = x11.open(NULL);
+    if (!display) return 0;
+    // Without this, a held key looks like one that is pressed again and again.
+    x11.join_repeats(display, 1, NULL);
+    atexit(close_x11);
+    return is_found = true;
+}
+
+// Asks for a key with and without Caps Lock and Num Lock. Returns false when another app has it.
+static bool grab_key(unsigned int keycode, unsigned int mods) {
+    static const unsigned int locks[] = {0, CAPS_LOCK, NUM_LOCK, CAPS_LOCK | NUM_LOCK};
+    unsigned long root = x11.root(display);
+    is_refused = false;
+    // 1 stands for GrabModeAsync, which does not hold up other keys.
+    for (int i = 0; i < 4; i++) x11.grab(display, (int)keycode, mods | locks[i], root, 0, 1, 1);
+    x11.sync(display, 0);
+    if (!is_refused) return true;
+    // This leaves the grabs of other apps alone.
+    for (int i = 0; i < 4; i++) x11.ungrab(display, (int)keycode, mods | locks[i], root);
+    return false;
+}
+
+// shortcut: the keys stay where they were when the layout changes, bind them again on MappingNotify if that matters.
+uint32_t snapfang_bind_x11_keys(const uint8_t *keys, size_t keys_len) {
+    if (!snapfang_has_x11_keys()) return 0;
+    stop_watching();
+    // The thread may have found the server gone.
+    if (!display) return 0;
+    x11.ungrab(display, 0, ANY_MODIFIER, x11.root(display));
+    char text[256] = {0}, *next = text;
+    memcpy(text, keys, keys_len < sizeof(text) ? keys_len : sizeof(text) - 1);
+    uint32_t bound = 0;
+    ErrorHandler before = x11.on_error(on_refusal);
+    grab_count = 0;
+    for (int line = 0; line < 8 && *next; line++) {
+        int32_t code = (int32_t)strtol(next, &next, 10);
+        unsigned int keycode = x11.keycode(display, strtoul(next, &next, 10));
+        unsigned long held = strtoul(next, &next, 10);
+        if (*next) next++;
+        unsigned int mods = (held & 1 ? CONTROL : 0) | (held & 2 ? SHIFT : 0) | (held & 4 ? ALT : 0) | (held & 8 ? SUPER : 0);
+        // Two names can stand for one key, such as 1 and & on a French keyboard. X11 lets an app ask for its own twice.
+        bool is_free = keycode != 0;
+        for (int i = 0; i < grab_count; i++) is_free = is_free && !(grabs[i].keycode == keycode && grabs[i].mods == mods);
+        if (!is_free || !grab_key(keycode, mods)) continue;
+        grabs[grab_count].code = code, grabs[grab_count].keycode = keycode, grabs[grab_count++].mods = mods;
+        bound |= 1u << line;
+    }
+    // Without this, keys that were given back stay taken until Xlib next talks to the server.
+    x11.sync(display, 0);
+    x11.on_error(before);
+    is_watching = bound && pthread_create(&watcher, NULL, watch_keys, NULL) == 0;
+    return is_watching ? bound : 0;
+}
 
 float snapfang_main_display_height(void) { return 0.0f; }
 
