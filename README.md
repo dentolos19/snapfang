@@ -1,0 +1,82 @@
+# Snapfang
+
+Snapfang takes screenshots, marks them up, and records the screen on macOS, Windows, and Linux. It looks and works the same on each of them, and its keys work from any app.
+
+It is written in [Blood](https://github.com/anomalyco/blood) and uses the capture tools each system already has, so pictures and videos keep the full resolution of the screen.
+
+## Features
+
+- **Region**: Freezes the screen and captures the part you drag over.
+- **Screen**: Captures the whole display your pointer is on.
+- **Record**: Records the whole display at up to 60 frames per second.
+- **Record Region**: Records only the part you drag over.
+- **Tray Icon**: Starts every action and stops a recording from the menu bar or system tray. Closing the window keeps Snapfang there.
+- **Recording Controls**: A small floating window with the time and a Stop button that does not show up in the video.
+- **Annotation**: Arrows, boxes, pen, text, solid redaction, and crop, with undo.
+- **Output**: Copies a screenshot to the clipboard, or saves everything to `Pictures/Snapfang`.
+
+## Shortcuts
+
+| Action        | macOS and Windows  | Command                  |
+| ------------- | ------------------ | ------------------------ |
+| Region        | `Ctrl + Shift + 1` | `snapfang region`        |
+| Screen        | `Ctrl + Shift + 2` | `snapfang screen`        |
+| Record        | `Ctrl + Shift + 3` | `snapfang record`        |
+| Record Region | `Ctrl + Shift + 4` | `snapfang record-region` |
+
+The keys work while Snapfang is open or in the tray. On Linux, bind your own keys to the commands in the system settings. The key or command of either recording also stops the one that runs.
+
+## Tech Stack
+
+- [Blood](https://github.com/anomalyco/blood) 0.0.26 for the app, its interface, and its tests.
+- [FFmpeg](https://ffmpeg.org) for recording on Windows and on Linux with X11.
+
+## Getting Started
+
+### Prerequisites
+
+- [Blood](https://github.com/anomalyco/blood) and a C compiler
+- [just](https://just.systems)
+- **macOS**: Screen Recording permission for the app or terminal that starts Snapfang
+- **Windows**: FFmpeg 6 or newer, for recording
+- **Linux, Screenshots**: `spectacle`, `gnome-screenshot`, `grim`, or `maim`
+- **Linux, Recording**: `gpu-screen-recorder`, `wf-recorder` (Wayland), or `ffmpeg` (X11)
+- **Linux, Clipboard**: `wl-clipboard` (Wayland) or `xclip` (X11)
+- **Linux, Tray**: The D-Bus development package, such as `libdbus-1-dev`, when you build the app, and on GNOME the AppIndicator extension
+
+### Setup
+
+1. Install the pinned Blood toolchain and packages.
+
+   ```sh
+   just setup
+   ```
+
+2. Start the app.
+
+   ```sh
+   just start
+   ```
+
+3. Build a standalone `snapfang` binary.
+
+   ```sh
+   just build
+   ```
+
+### Installation on macOS
+
+Install the app into `/Applications` and the `snapfang` command into `~/.local/bin`. Run it again to update.
+
+```sh
+just install-app
+```
+
+The app is not signed with an Apple certificate, so macOS may ask for the Screen Recording permission again after an update.
+
+## Documentation
+
+- [Agent Instructions](AGENTS.md)
+- [Product Specifications](PRODUCT.md)
+- [Design System](DESIGN.md)
+- [Documentation Guidelines](docs/README.md)

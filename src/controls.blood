@@ -1,0 +1,66 @@
+/// The floating window that shows how long a recording has run and stops it.
+namespace snapfang
+
+const CONTROLS_WIDTH: f32 = 164.0
+const CONTROLS_HEIGHT: f32 = 48.0
+const CONTROLS_MARGIN: f32 = 24.0
+
+/// Where the controls go: the bottom middle of `desk`, or the top middle when the bottom is `recorded`.
+/// None when both are. `recorded` is none where the system keeps the controls out of the video.
+fn controls_spot(desk: ui.Rect, recorded: Option<ui.Rect>) -> Option<ui.canvas.Pt> {
+    let x = desk.x + (desk.w - CONTROLS_WIDTH) / 2.0
+    for y in [desk.y + desk.h - CONTROLS_HEIGHT - CONTROLS_MARGIN, desk.y + CONTROLS_MARGIN] {
+        let is_recorded = recorded is .Some(area)
+            && x < area.x + area.w && area.x < x + CONTROLS_WIDTH
+            && y < area.y + area.h && area.y < y + CONTROLS_HEIGHT
+        if !is_recorded { return .Some(ui.canvas.Pt.new(x, y)) }
+    }
+    .None
+}
+
+/// Opens the controls on `display`, or nothing where they would end up in the video.
+fn open_controls(display: Option<ui.DisplayMetrics>, part: Option<Selection>) -> Vec<ui.Window>
+    needs { std.sys.Env, ui.WaylandHost, ui.WindowHost }
+{
+    let .Some(at) = display else { return [] }
+    let is_linux = std.os.target() is .Linux
+    let (frame, visible) = (at.frame_rect(), at.visible_rect())
+    let top = if at.top_left_origin() { visible.y - frame.y } else { frame.y + frame.h - visible.y - visible.h }
+    let desk = ui.Rect.new(visible.x - frame.x, top, visible.w, visible.h)
+    let recorded: Option<ui.Rect> = if !is_linux {
+        .None
+    } else if part is .Some(p) {
+        .Some(ui.Rect.new(p.points.x - frame.x, p.points.y - frame.y, p.points.w, p.points.h))
+    } else {
+        .Some(ui.Rect.new(0.0, 0.0, frame.w, frame.h))
+    }
+    let .Some(spot) = controls_spot(desk, recorded) else { return [] }
+    // Wayland takes an edge and a distance to it instead of a place.
+    let margin: Option<i32> = .Some(CONTROLS_MARGIN.to_i32())
+    let is_low = spot.y > frame.h / 2.0
+    let edge = ui.WaylandOptions { layer: .Some(.Overlay), top: if is_low { .None } else { margin }, bottom: if is_low { margin } else { .None } }
+    let mode = ui.SurfaceMode.FloatingPanel { start_hidden: true, focus: .NoKey }
+    let window = ui.Window.open_layer(CONTROLS_WIDTH, CONTROLS_HEIGHT, "Snapfang Controls", .Dark, mode, edge)
+    // Older Windows cannot hide a window from recorders, and GNOME picks a place of its own.
+    let is_kept_out = if !is_linux { window.set_screen_share_private(true) } else { !is_wayland() || window.uses_layer_shell() }
+    if !is_kept_out { window.close(); return [] }
+    let _ = window.set_window_level(.ScreenSaver)
+    let y = if at.top_left_origin() { frame.y + spot.y } else { frame.y + frame.h - spot.y - CONTROLS_HEIGHT }
+    let _ = window.set_panel_origin(frame.x + spot.x, y)
+    window.set_visible(true)
+    [move window]
+}
+
+fn draw_controls(s: State, mut v: ui.View<Msg>) {
+    let theme = ui.Theme.dark()
+    let pill = v.style(ui.Style { bg: .Some(theme.bg), radius: 12.0, border_w: 1.0, border: .Some(theme.border) })
+    let time = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(theme.text) })
+    let dot = v.style(ui.Style { bg: .Some(color_at(0)), radius: 5.0 })
+    let pad = ui.Insets { left: 16.0, top: 0.0, right: 8.0, bottom: 0.0 }
+    v.row("controls", ui.Box { style: pill, w: .Fill, h: .Fill, gap: 8.0, align: .Center, pad }) { mut v =>
+        v.col("dot", ui.Box { style: dot, w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 } }) { mut _v => }
+        v.text("time", clock(s.recording ?? 0), time)
+        v.space()
+        ui.kit.button(mut v, "stop", "Stop", ui.kit.ButtonStyle { kind: .Danger }, .Dark, .Ask(.Stop))
+    }
+}

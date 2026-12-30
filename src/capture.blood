@@ -1,0 +1,120 @@
+/// Takes the screenshot with a tool each system already has. Blood has no screen capture of its own.
+namespace snapfang
+
+@derive(Eq, Show, Copy)
+pub enum Mode { Region, Screen, Record, RecordRegion }
+
+/// Every mode, in the order of its button and its hotkey.
+pub const MODES: [Mode; 4] = [.Region, .Screen, .Record, .RecordRegion]
+
+pub fn Mode.name(m: Mode) -> str {
+    match m { .Region => "Region", .Screen => "Screen", .Record => "Record", .RecordRegion => "Record Region" }
+}
+
+/// The mode as the command line spells it.
+pub fn Mode.command(m: Mode) -> str { m.name().lower().replace(" ", "-") }
+
+pub fn Mode.is_recording(m: Mode) -> bool { m is .Record || m is .RecordRegion }
+
+/// Linux tools in the order they are tried. The first two ship with KDE and GNOME and work on both systems.
+pub const WAYLAND_TOOLS: [str; 3] = ["spectacle", "gnome-screenshot", "grim"]
+pub const X11_TOOLS: [str; 3] = ["spectacle", "gnome-screenshot", "maim"]
+
+const WINDOWS_SCRIPT: str = r#"param([string]$Path)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+Add-Type -Namespace Native -Name Dpi -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);'
+# Per monitor, version 2. Without it Windows hands back a scaled picture.
+[void][Native.Dpi]::SetThreadDpiAwarenessContext([IntPtr]::new(-4))
+$area = [System.Windows.Forms.Screen]::FromPoint([System.Windows.Forms.Cursor]::Position).Bounds
+$image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+$canvas = [System.Drawing.Graphics]::FromImage($image)
+$canvas.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+$image.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
+"#
+
+/// The command that writes the whole display to `capture.png` in `dir`.
+/// `tool` is only read on Linux and `area`, in points, only on macOS. Windows runs the script `capture.ps1` in `dir`.
+pub fn capture_command(os: std.os.Os, tool: str, area: ui.Rect, dir: str) -> Vec<str> {
+    let base: Vec<str> = match os {
+        .MacOs => ["/usr/sbin/screencapture", "-x", "-R", mac_list(area)]
+        .Windows => ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", std.path.join(dir, "capture.ps1")]
+        // shortcut: with several displays Linux captures all of them, add per-display flags if that gets in the way.
+        .Linux | .Wasm => match tool {
+            "spectacle" => ["spectacle", "-b", "-n", "-f", "-o"]
+            "gnome-screenshot" => ["gnome-screenshot", "-f"]
+            _ => [tool.clone()]
+        }
+    }
+    base.push(std.path.join(dir, "capture.png"))
+    move base
+}
+
+/// A display measured down from the top of the main one, as `screencapture` does.
+/// macOS itself measures up from the bottom of the main one.
+pub fn mac_area(frame: ui.Rect, main_height: f32) -> ui.Rect {
+    ui.Rect.new(frame.x, main_height - frame.y - frame.h, frame.w, frame.h)
+}
+
+/// An area as `screencapture -R` reads it.
+fn mac_list(area: ui.Rect) -> str {
+    "${area.x.to_i64()},${area.y.to_i64()},${area.w.to_i64()},${area.h.to_i64()}"
+}
+
+/// The display to capture. Only macOS has to be told, the other systems' tools find it themselves.
+pub fn display_area(display: Option<ui.DisplayMetrics>) -> ui.Rect
+    needs { std.sys.Process }
+    fails { Failed, std.sys.IoError }
+{
+    if !(std.os.target() is .MacOs) { return ui.Rect.new(0.0, 0.0, 0.0, 0.0) }
+    let .Some(at) = display else { fail Failed { message: "No display was found." } }
+    let frame = at.frame_rect()
+    if at.is_primary() { return mac_area(frame, frame.h) }
+    let script = r#"ObjC.import("AppKit"); $.NSScreen.screens.js[0].frame.size.height"#
+    let output = std.sys.Process.run_status(std.sys.argv_command(["/usr/bin/osascript", "-l", "JavaScript", "-e", script]))?
+    let main_height = std.num.parse_f64(output.stdout.trim()) ?? frame.h.to_f64()
+    mac_area(frame, main_height.to_f32())
+}
+
+/// The first of `tools` that is installed.
+fn first_installed(tools: [str], purpose: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Failed } {
+    for tool in tools {
+        if std.sys.which(tool, .BinaryOnly) is .Some(_) { return tool.clone() }
+    }
+    let names = tools[0].clone()
+    for i in 1..tools.len { names = "$names or ${tools[i]}" }
+    fail Failed { message: "Install $names to $purpose." }
+}
+
+/// Captures the display the pointer is on, at its full resolution.
+pub fn capture(area: ui.Rect) -> image.Image
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process }
+    fails { Failed, image.Error, std.sys.IoError }
+{
+    // A screenshot can hold anything, so it only ever sits in a folder no other user can open.
+    let dir = std.r#test.TempDir.with_prefix("snapfang")?
+    defer dir.close_quiet()
+    capture_into(dir.path(), area)?
+}
+
+fn capture_into(dir: str, area: ui.Rect) -> image.Image
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process }
+    fails { Failed, image.Error, std.sys.IoError }
+{
+    let os = std.os.target()
+    let path = std.path.join(dir, "capture.png")
+    if os is .Windows { std.sys.Fs.write_atomic(std.path.join(dir, "capture.ps1"), WINDOWS_SCRIPT)? }
+    let tools = if is_wayland() { WAYLAND_TOOLS } else { X11_TOOLS }
+    let tool = if os is .Linux { first_installed(tools, "take screenshots")? } else { "" }
+    let output = std.sys.Process.run_status(std.sys.argv_command(capture_command(os, tool, area, dir)))?
+    if !std.sys.Fs.exists(path)? { fail Failed { message: "The screenshot failed. ${output.stderr.trim()}" } }
+    if os is .MacOs {
+        // Screens have their own color profile, which the PNG decoder ignores.
+        let _ = std.sys.Process.run_status(std.sys.argv_command([
+            "/usr/bin/sips", "-m", "/System/Library/ColorSync/Profiles/sRGB Profile.icc", path.clone(),
+        ]))?
+    }
+    let bytes = std.sys.Fs.read(path)?
+    let decoded = image.decode(bytes, image.Caps { max_pixels: image.MAX_RASTER_PIXELS })?
+    image.flatten_rgba(decoded, 0xffffffu32)?
+}

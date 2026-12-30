@@ -1,0 +1,30 @@
+# Product Specifications
+
+## Purpose
+
+Capture whatever is on the screen, mark it up, and share it, in the same way on every desktop system.
+
+## Users
+
+People who explain things with pictures and short videos, and who switch between macOS, Windows, and Linux.
+
+## Core Features
+
+- **Four Actions**: Region, Screen, Record, and Record Region. Each has a button, a line in the tray menu, a key that works from any app, and a command.
+- **Always in Reach**: The app stays in the tray when its window closes. A recording stops from the tray, the floating controls, the key, or the command.
+- **Full Quality**: Screenshots keep every pixel of the display. Videos keep its resolution, at up to 60 frames per second.
+- **Annotation**: Arrow, box, pen, text, redact, and crop in six colors. Undo also brings back the last captures.
+- **One Place for Files**: Everything is saved to `Pictures/Snapfang` with the date and time as its name.
+
+## Scope
+
+- Captures and recordings show the display the pointer is on. Windows can only record displays on the first graphics card.
+- With several displays, Linux captures and recordings contain all of them.
+- Linux cannot hide a window from recorders. The controls appear there only when they fit outside the recorded region, and otherwise the tray stops the recording.
+- Linux keys are set in the system settings, because Blood cannot register them there.
+
+### Out of Scope
+
+- Recording sound or the camera, and pausing a recording.
+- Editing videos.
+- Uploading, accounts, and sharing links.

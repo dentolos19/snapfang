@@ -1,0 +1,299 @@
+/// The window: what it holds, what it shows, and how it reacts.
+namespace snapfang
+
+const TOOLS: [(Tool, str); 6] = [
+    (.Arrow, "Arrow"), (.Box, "Box"), (.Pen, "Pen"), (.Text, "Text"), (.Redact, "Redact"), (.Crop, "Crop"),
+]
+
+/// Each color as `0xRRGGBB` with the name a screen reader says.
+const COLORS: [(u32, str); 6] = [
+    (0xff3b30u32, "Red"), (0xffcc00u32, "Yellow"), (0x34c759u32, "Green"),
+    (0x0a84ffu32, "Blue"), (0x000000u32, "Black"), (0xffffffu32, "White"),
+]
+
+/// What each of `MODES` does.
+const ABOUT: [str; 4] = [
+    "Capture part of the screen", "Capture the whole screen",
+    "Start or stop a recording", "Record part of the screen",
+]
+
+/// The current shot and the ones Undo can bring back. Each one holds a full image in memory.
+const MAX_SHOTS: u64 = 8
+
+const HEADER_HEIGHT: f32 = 96.0
+/// macOS draws the window buttons on top of the content.
+const TITLE_BAR_HEIGHT: f32 = 28.0
+const FOOTER_HEIGHT: f32 = 32.0
+const MARGIN: f32 = 16.0
+
+/// Work that needs the window or the system, which `update` cannot reach. The main loop does it.
+@derive(Copy, Eq)
+pub enum Request { Capture(Mode), Crop(ui.Rect), Copy, Save, Stop, Show, Quit }
+
+pub struct State {
+    /// The modes whose hotkey the system gave us.
+    hotkeys: Vec<Mode> = []
+    /// Whether the window is open and not only in the tray.
+    is_visible: bool = true
+    /// How many seconds the running recording has lasted.
+    recording: Option<u64> = .None
+    /// The current shot is last. The ones before it are from earlier captures and crops.
+    shots: Vec<Shot> = []
+    /// The current shot as the window knows it, and whether it still has to be uploaded.
+    picture: ui.ImageId = ui.ImageId.none()
+    is_stale: bool = false
+    tool: Tool = .Arrow
+    color: u64 = 0
+    /// The mark being drawn or typed.
+    draft: Option<Mark> = .None
+    notice: str = ""
+    request: Option<Request> = .None
+}
+
+pub enum Msg {
+    Ask(Request)
+    Pick(Tool)
+    Paint(u64)
+    Down(ui.canvas.Pt)
+    Drag(ui.canvas.Pt)
+    Up
+    Type(str)
+    Commit
+    Discard
+    Undo
+}
+
+pub fn State.shot(s: State) -> Option<view Shot> {
+    if s.shots.is_empty() { .None } else { s.shots.get_view(s.shots.len() - 1) }
+}
+
+/// Shows a new shot and keeps the old one for Undo.
+pub fn State.add_shot(mut s: State, move next: Shot) {
+    if s.shots.len() == MAX_SHOTS { let _ = s.shots.try_remove(0) }
+    s.shots.push(move next)
+    s.is_stale = true
+}
+
+/// Finishes the draft: keeps it if it shows anything, and turns a crop into a request.
+pub fn State.commit(mut s: State) {
+    let .Some(mark) = std.mem.replace(mut s.draft, .None) else { return }
+    if !mark.is_visible() || s.shots.is_empty() { return }
+    if mark.tool is .Crop {
+        s.request = .Some(.Crop(mark.bounds()))
+    } else {
+        s.shots[s.shots.len() - 1].marks.push(move mark)
+    }
+}
+
+pub fn State.undo(mut s: State) {
+    if s.draft is .Some(_) { s.draft = .None; return }
+    if s.shots.is_empty() { return }
+    let last = s.shots.len() - 1
+    let marks = s.shots[last].marks.len()
+    if marks > 0 {
+        s.shots[last].marks.truncate(marks - 1)
+    } else if last > 0 {
+        s.shots.truncate(last)
+        s.is_stale = true
+    }
+}
+
+pub fn State.can_undo(s: State) -> bool {
+    let has_marks = match s.shot() { .Some(shot) => !shot.marks.is_empty(), .None => false }
+    s.draft is .Some(_) || has_marks || s.shots.len() > 1
+}
+
+/// Moves the end of the draft to `to`. Text stays where it was placed.
+fn State.drag(mut s: State, to: ui.canvas.Pt) {
+    let .Some(mark) = std.mem.replace(mut s.draft, .None) else { return }
+    match mark.tool {
+        .Text => {}
+        .Pen => mark.points.push(to)
+        .Arrow | .Box | .Redact | .Crop => mark.points[1] = to
+    }
+    s.draft = .Some(move mark)
+}
+
+fn header_height() -> f32 { if std.os.target() is .MacOs { HEADER_HEIGHT + TITLE_BAR_HEIGHT } else { HEADER_HEIGHT } }
+
+fn color_at(i: u64) -> ui.Color { ui.Color.from_rgb(COLORS[i].0, 1.0) }
+
+pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Ask(request) => {
+            s.commit()
+            s.notice = ""
+            s.request = .Some(request)
+        }
+        .Pick(tool) => {
+            s.commit()
+            s.tool = tool
+        }
+        .Paint(color) => {
+            s.color = color
+            if std.mem.replace(mut s.draft, .None) is .Some(mark) {
+                s.draft = .Some(Mark { color: color_at(color), ..mark })
+            }
+        }
+        .Down(at) => {
+            s.commit()
+            s.notice = ""
+            if s.shot() is .Some(shot) {
+                let points: Vec<ui.canvas.Pt> = if s.tool is .Pen || s.tool is .Text { [at] } else { [at, at] }
+                let mark = Mark { tool: s.tool, points: move points, color: color_at(s.color), width: line_width(shot.image) }
+                s.draft = .Some(move mark)
+                if s.tool is .Text { cmds.focus(ui.key("root").child("header").child("tools").child("typing")) }
+            }
+        }
+        .Drag(to) => s.drag(to)
+        // Text stays a draft until it is typed.
+        .Up => if !(s.tool is .Text) { s.commit() }
+        .Type(text) => {
+            if std.mem.replace(mut s.draft, .None) is .Some(mark) {
+                s.draft = .Some(Mark { text: move text, ..mark })
+            }
+        }
+        .Commit => s.commit()
+        .Discard => s.draft = .None
+        .Undo => s.undo()
+    }
+    move cmds
+}
+
+fn toolbar(s: State, mut v: ui.View<Msg>) {
+    let is_busy = s.recording is .Some(_)
+    let is_empty = s.shots.is_empty() || is_busy
+    v.row("actions", ui.Box { h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        for mode in MODES {
+            let (label, style, request) = match (mode, s.recording) {
+                (.Record, .Some(seconds)) => ("Stop ${clock(seconds)}", ui.kit.ButtonStyle { kind: .Danger }, Request.Stop)
+                _ => (mode.name(), ui.kit.ButtonStyle { disabled: is_busy }, Request.Capture(mode))
+            }
+            ui.kit.button(mut v, mode.name(), label, style, .Dark, .Ask(request))
+        }
+        v.space()
+        ui.kit.button(mut v, "undo", "Undo", ui.kit.ButtonStyle { kind: .Ghost, disabled: !s.can_undo() }, .Dark, .Undo)
+        ui.kit.button(mut v, "copy", "Copy", ui.kit.ButtonStyle { disabled: is_empty }, .Dark, .Ask(.Copy))
+        ui.kit.button(mut v, "save", "Save", ui.kit.ButtonStyle { kind: .Primary, disabled: is_empty }, .Dark, .Ask(.Save))
+    }
+    v.row("tools", ui.Box { h: .Fixed { pt: 34.0 }, gap: 16.0, align: .Center }) { mut v =>
+        if !is_empty {
+            let labels: Vec<str> = [tool.1.clone() for tool in TOOLS]
+            let choice: u64 = 0
+            for i in 0..TOOLS.len() { if TOOLS[i].0 == s.tool { choice = i } }
+            ui.kit.segments(mut v, "tool", labels.view_of(), choice, 396.0, .Dark) { i => .Pick(TOOLS[i].0) }
+            v.row("colors", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                for i in 0..COLORS.len() { swatch(mut v, i, i == s.color) }
+            }
+        }
+        if s.draft is .Some(mark) && mark.tool is .Text {
+            let text = v.style(ui.Style {
+                pad: ui.Insets.xy(10.0, 6.0), radius: 6.0, border_w: 1.0,
+                border: .Some(ui.Theme.dark().border), color: .Some(ui.Theme.dark().text),
+            })
+            v.field("typing", "Text to add", mark.text, ui.FieldSpec { style: text }) { move text => .Type(move text) }
+            v.key(.Enter, ui.Mods {}, .Commit)
+        }
+    }
+}
+
+/// Seconds as minutes and seconds.
+fn clock(seconds: u64) -> str {
+    let rest = seconds % 60
+    if rest < 10 { "${seconds / 60}:0$rest" } else { "${seconds / 60}:$rest" }
+}
+
+/// The empty window: what there is to do, and the keys that do it from anywhere.
+fn welcome(s: State, mut v: ui.View<Msg>) {
+    let theme = ui.Theme.dark()
+    let muted = v.style(ui.Style { color: .Some(theme.muted) })
+    let strong = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(theme.text) })
+    v.col("welcome", ui.Box { w: .Hug, h: .Hug, gap: 14.0, align: .Center }) { mut v =>
+        for i in 0..MODES.len() {
+            v.row(MODES[i].name(), ui.Box { w: .Fixed { pt: 420.0 }, h: .Hug, gap: 16.0 }) { mut v =>
+                v.text("does", ABOUT[i], strong)
+                v.space()
+                let trigger = if s.hotkeys.contains(MODES[i]) {
+                    "Ctrl + Shift + ${i + 1}"
+                } else if std.os.target() is .Linux {
+                    "snapfang ${MODES[i].command()}"
+                } else {
+                    "Key taken by another app"
+                }
+                v.text("trigger", trigger, muted)
+            }
+        }
+        // Blood cannot register keys on Linux, but every Linux desktop can bind a key to a command.
+        let tip = if std.os.target() is .Linux {
+            "To capture from any app, bind keys to these commands in your system settings."
+        } else {
+            "The keys work from any app. Closing this window keeps Snapfang in the ${tray_name()}."
+        }
+        v.text("tip", tip, muted)
+    }
+}
+
+fn swatch(mut v: ui.View<Msg>, i: u64, is_picked: bool) {
+    let theme = ui.Theme.dark()
+    let style = v.style(ui.Style {
+        bg: .Some(color_at(i)), radius: 11.0, border_w: if is_picked { 3.0 } else { 1.0 },
+        border: .Some(if is_picked { theme.text } else { theme.border }),
+    })
+    v.button_box(COLORS[i].1, "", .Fixed { pt: 22.0 }, .Fixed { pt: 22.0 }, style, .Paint(i))
+    v.describe(if is_picked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    v.describe_label(COLORS[i].1)
+}
+
+fn stage(s: State, mut v: ui.View<Msg>, shot: Shot) {
+    let (w, h) = (shot.image.w.to_f32(), shot.image.h.to_f32())
+    let window = v.vp()
+    let scale = ((window.w - MARGIN * 2.0) / w).min((window.h - header_height() - FOOTER_HEIGHT - MARGIN) / h).min(1.0).max(0.01)
+    let size = ui.Size { w: w * scale, h: h * scale }
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack("picture", ui.Box { style: clip, w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h } }) { mut v =>
+        paint(mut v, s.picture, size, shot.marks.view_of(), scale)
+        if s.draft is .Some(mark) {
+            v.stack("draft", ui.Box.fill()) { mut v => paint_mark(mut v, mark, size, scale) }
+        }
+    }
+    v.on_input { move e =>
+        let at = ui.canvas.Pt.new((e.x / scale).max(0.0).min(w), (e.y / scale).max(0.0).min(h))
+        match e.kind {
+            .Down { button, .. } => if button is .Left { .Send(.Down(at)) } else { .Pass }
+            .Move => if s.draft is .Some(mark) && !(mark.tool is .Text) { .Send(.Drag(at)) } else { .Pass }
+            .Up { .. } | .Cancel => .Send(.Up)
+            _ => .Pass
+        }
+    }
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let theme = ui.Theme.dark()
+    // Cmd on macOS, Ctrl elsewhere.
+    for mods in [ui.Mods { cmd: true }, ui.Mods { ctrl: true }] {
+        v.key(.Char { ch: 122u32 }, mods, .Undo)
+        if !s.shots.is_empty() {
+            v.key(.Char { ch: 99u32 }, mods, .Ask(.Copy))
+            v.key(.Char { ch: 115u32 }, mods, .Ask(.Save))
+        }
+    }
+    for i in 0..MODES.len() { v.key(.Hotkey { id: i.to_u32() }, ui.Mods {}, .Ask(.Capture(MODES[i]))) }
+    v.key(.Escape, ui.Mods {}, .Discard)
+    v.col("root", ui.Box { style: v.style(ui.Style { bg: .Some(theme.bg) }), w: .Fill, h: .Fill }) { mut v =>
+        let top = header_height() - HEADER_HEIGHT + 10.0
+        let pad = ui.Insets { left: MARGIN, top, right: MARGIN, bottom: 10.0 }
+        v.col("header", ui.Box { h: .Fixed { pt: header_height() }, gap: 8.0, pad }) { mut v =>
+            toolbar(s, mut v)
+        }
+        v.col("stage", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            match s.shot() {
+                .Some(shot) => stage(s, mut v, shot)
+                .None => welcome(s, mut v)
+            }
+        }
+        v.row("footer", ui.Box { h: .Fixed { pt: FOOTER_HEIGHT }, align: .Center, justify: .Center }) { mut v =>
+            v.text("notice", s.notice, v.style(ui.Style { color: .Some(theme.muted) }))
+            v.describe_live_polite()
+        }
+    }
+}

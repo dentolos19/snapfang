@@ -1,0 +1,54 @@
+/// Gets the result out: to the clipboard, or to one folder that is the same on every system.
+namespace snapfang
+
+/// Copies `png` to the clipboard.
+pub fn copy_png(png: Vec<u8>)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.desktop.Host }
+    fails { Failed, std.sys.IoError, ui.desktop.Error }
+{
+    if !(std.os.target() is .Linux) {
+        ui.desktop.clipboard_write_png(png.view_of())?
+        return
+    }
+    let dir = std.r#test.TempDir.with_prefix("snapfang")?
+    defer dir.close_quiet()
+    let path = std.path.join(dir.path(), "copy.png")
+    std.sys.Fs.write_atomic(path, png)?
+    // Both tools stay behind to serve the clipboard, so they must not hold on to our output pipes.
+    let script = r#"if [ -n "$WAYLAND_DISPLAY" ]; then wl-copy --type image/png < "$1"; else xclip -selection clipboard -t image/png -i "$1"; fi > /dev/null 2>&1"#
+    let output = std.sys.Process.run_status(std.sys.argv_command(["/bin/sh", "-c", script, "sh", path]))?
+    if !(output.status is .Code { code: 0 }) {
+        fail Failed { message: "Install wl-clipboard (Wayland) or xclip (X11) to copy screenshots." }
+    }
+}
+
+/// Where screenshots and recordings go. Creates it when it is missing.
+fn folder() -> str needs { std.sys.Env, std.sys.Fs } fails { Failed, std.sys.IoError } {
+    let variable = if std.os.target() is .Windows { "USERPROFILE" } else { "HOME" }
+    let .Some(home) = std.sys.Env.var(variable) else { fail Failed { message: "$variable is not set." } }
+    let folder = std.path.join(std.path.join(home, "Pictures"), "Snapfang")
+    std.sys.Fs.make_dir_all(folder)?
+    move folder
+}
+
+/// Tells the user where a file went, without the long way to their home folder.
+fn saved(path: str) -> str { "Saved to Pictures/Snapfang/${std.path.file_name(path) ?? path}" }
+
+/// A dated path in the folder.
+fn new_path(extension: str) -> str
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs }
+    fails { Failed, std.sys.IoError }
+{
+    let name = std.time.format_civil(std.time.local(std.sys.Clock.wall())?, "%Y-%m-%d at %H.%M.%S")
+    std.path.join(folder()?, "$name.$extension")
+}
+
+/// Saves `png` and returns its path.
+pub fn save_png(png: Vec<u8>) -> str
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs }
+    fails { Failed, std.sys.IoError }
+{
+    let path = new_path("png")?
+    std.sys.Fs.write_atomic(path, png)?
+    move path
+}

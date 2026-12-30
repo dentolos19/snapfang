@@ -1,0 +1,17 @@
+*.dll
+*.exe
+*.exp
+*.lib
+*.o
+*.obj
+*.pdb
+.DS_Store
+.blood/
+.env*
+.tmp/
+/snapfang
+Desktop.ini
+Thumbs.db
+
+!.env*.template
+!.gitkeep

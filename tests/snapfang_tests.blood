@@ -1,0 +1,242 @@
+namespace snapfang
+
+/// An image whose every pixel says where it is.
+fn sample(w: u64, h: u64) -> image.Image {
+    let pixels: Vec<u8> = []
+    for y in 0..h {
+        for x in 0..w { pixels.push_bytes([(x % 256).to_u8(), (y % 256).to_u8(), 200u8, 255u8]) }
+    }
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels }
+}
+
+fn pixel(img: image.Image, x: u64, y: u64) -> (u8, u8, u8) {
+    let at = (y * img.w.to_u64() + x) * 4
+    (img.pixels[at], img.pixels[at + 1], img.pixels[at + 2])
+}
+
+fn mark(tool: Tool, x0: f32, y0: f32, x1: f32, y1: f32) -> Mark {
+    Mark { tool, points: [ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1)], color: color_at(0), width: 4.0 }
+}
+
+/// Runs the editor without a visible window, the way the main loop does.
+fn frame(mut scene: ui.Scene<Msg>, mut window: ui.Window, s: State) needs { ui.WindowHost } {
+    let kind = scene.step_host_with(s, mut window, draw)
+    if !(kind is .Idle) { let _ = window.present_offscreen(mut scene, kind, false) }
+}
+
+test "crop keeps the pixels inside the area" {
+    let .Some(img) = crop(sample(10, 8), ui.Rect.new(2.0, 3.0, 4.0, 2.0)) else { assert false; return }
+    assert img.w == 4u32 && img.h == 2u32
+    assert pixel(img, 0, 0) == (2u8, 3u8, 200u8)
+    assert pixel(img, 3, 1) == (5u8, 4u8, 200u8)
+}
+
+test "crop stays inside the image and refuses an empty area" {
+    let .Some(img) = crop(sample(10, 8), ui.Rect.new(-5.0, 6.0, 100.0, 100.0)) else { assert false; return }
+    assert img.w == 10u32 && img.h == 2u32
+    assert crop(sample(10, 8), ui.Rect.new(4.0, 4.0, 0.0, 3.0)) is .None
+    assert crop(sample(10, 8), ui.Rect.new(40.0, 4.0, 5.0, 3.0)) is .None
+}
+
+test "every system's commands end in the file" {
+    for os in [std.os.Os.MacOs, std.os.Os.Windows, std.os.Os.Linux] {
+        for tool in ["spectacle", "gnome-screenshot", "grim", "maim"] {
+            let argv = capture_command(os, tool, ui.Rect.new(0.0, 0.0, 10.0, 10.0), "/tmp")
+            assert argv[argv.len() - 1] == "/tmp/capture.png"
+        }
+        for tool in ["gpu-screen-recorder", "wf-recorder", "ffmpeg"] {
+            for area in [Option<ui.Rect>.None, .Some(ui.Rect.new(8.0, 6.0, 20.0, 10.0))] {
+                let argv = record_command(os, tool, 0, area, "/tmp/video.mp4")
+                assert argv[argv.len() - 1] == "/tmp/video.mp4"
+                // An option without its value would swallow the path.
+                assert os is .MacOs || !argv[argv.len() - 2].starts_with("-") || argv[argv.len() - 2] == "-o" || argv[argv.len() - 2] == "-f"
+            }
+        }
+    }
+}
+
+test "a display is measured from the top of the main one on macOS" {
+    // The main display, one above it, and a smaller one to the left of it with the bottoms level.
+    assert mac_area(ui.Rect.new(0.0, 0.0, 1728.0, 1117.0), 1117.0) == ui.Rect.new(0.0, 0.0, 1728.0, 1117.0)
+    assert mac_area(ui.Rect.new(0.0, 1117.0, 1920.0, 1080.0), 1117.0) == ui.Rect.new(0.0, -1080.0, 1920.0, 1080.0)
+    assert mac_area(ui.Rect.new(-1280.0, 0.0, 1280.0, 720.0), 1117.0) == ui.Rect.new(-1280.0, 397.0, 1280.0, 720.0)
+}
+
+test "the command line takes each mode by its lowercase name" {
+    assert parse_mode("region") is .Some(.Region)
+    assert parse_mode("screen") is .Some(.Screen)
+    assert parse_mode("record") is .Some(.Record)
+    assert parse_mode("record-region") is .Some(.RecordRegion)
+    assert parse_mode("Region") is .None
+    assert parse_mode("--help") is .None
+}
+
+test "a redaction leaves nothing but black and touches nothing else" {
+    provide { ui.WindowHost } {
+        let img = sample(200, 120)
+        let hidden = Mark { tool: .Text, points: [ui.canvas.Pt.new(45.0, 45.0)], text: "secret", color: color_at(0), width: 4.0 }
+        let out = render(Shot { image: img.clone(), marks: [move hidden, mark(.Redact, 160.0, 90.0, 40.0, 30.0)] })?
+        for y in 30..90 { for x in 40..160 { assert pixel(out, x, y) == (0u8, 0u8, 0u8) } }
+        for y in 0..120 {
+            for x in 0..200 {
+                if x < 40 || x >= 160 || y < 30 || y >= 90 { assert pixel(out, x, y) == pixel(img, x, y) }
+            }
+        }
+    }
+}
+
+test "a long pen line is drawn to its end" {
+    provide { ui.WindowHost } {
+        let points = [ui.canvas.Pt.new(i.to_f32(), 50.0) for i in 10..700]
+        let pen = Mark { tool: .Pen, points: move points, color: color_at(0), width: 6.0 }
+        let out = render(Shot { image: sample(720, 100), marks: [move pen] })?
+        for x in 10..699 { assert pixel(out, x, 50) == (255u8, 59u8, 48u8) }
+    }
+}
+
+test "dragging on the picture draws, crops, and undoes" {
+    provide { ui.WindowHost } {
+        let s = State {}
+        s.add_shot(Shot { image: sample(400, 300) })
+        let window = ui.Window.open(1080.0, 740.0, "", .Dark, ui.SurfaceMode.Headless {})
+        let scene = ui.Scene.new<Msg>(1080.0, 740.0)
+        frame(mut scene, mut window, s)
+        // The picture is centered below the header at its own size.
+        let (left, top) = (340.0f32, header_height() + (740.0 - header_height() - 32.0 - 300.0) / 2.0)
+        for tool in [Tool.Arrow, Tool.Crop] {
+            s.tool = tool
+            scene.invalidate()
+            frame(mut scene, mut window, s)
+            scene.input_with(mut s, .Down { x: left + 50.0, y: top + 40.0 }, draw, update)
+            scene.input_with(mut s, .Move { x: left + 150.0, y: top + 140.0 }, draw, update)
+            frame(mut scene, mut window, s)
+            scene.input_with(mut s, .Up { x: left + 150.0, y: top + 140.0 }, draw, update)
+        }
+        assert s.shots[0].marks.len() == 1
+        assert s.shots[0].marks[0].bounds() == ui.Rect.new(50.0, 40.0, 100.0, 100.0)
+        assert s.request is .Some(.Crop(area)) && area == ui.Rect.new(50.0, 40.0, 100.0, 100.0)
+
+        crop_shot(mut s, ui.Rect.new(50.0, 40.0, 100.0, 100.0))
+        assert s.shots.len() == 2 && s.shots[1].image.w == 100u32 && s.shots[1].marks.is_empty()
+        s.undo()
+        assert s.shots.len() == 1 && s.shots[0].marks.len() == 1
+        s.undo()
+        s.undo()
+        assert s.shots.len() == 1 && s.shots[0].marks.is_empty() && !s.can_undo()
+        window.close()
+    }
+}
+
+test "clicking with the text tool opens a focused field that types onto the picture" {
+    provide { ui.WindowHost } {
+        let s = State { tool: .Text }
+        s.add_shot(Shot { image: sample(400, 300) })
+        let window = ui.Window.open(1080.0, 740.0, "", .Dark, ui.SurfaceMode.Headless {})
+        let scene = ui.Scene.new<Msg>(1080.0, 740.0)
+        frame(mut scene, mut window, s)
+        scene.input_with(mut s, .Down { x: 500.0, y: 400.0 }, draw, update)
+        assert s.draft is .Some(_)
+        frame(mut scene, mut window, s)
+        scene.input_with(mut s, .Up { x: 500.0, y: 400.0 }, draw, update)
+        assert s.draft is .Some(_)
+        frame(mut scene, mut window, s)
+        scene.input_with(mut s, .Commit { text: "Hi" }, draw, update)
+        frame(mut scene, mut window, s)
+        scene.input_with(mut s, .Key { key: .Enter, mods: ui.Mods {} }, draw, update)
+        assert s.draft is .None
+        assert s.shots[0].marks.len() == 1
+        assert s.shots[0].marks[0].text == "Hi"
+        window.close()
+    }
+}
+
+test "text is kept only when something was typed" {
+    let s = State { tool: .Text }
+    s.add_shot(Shot { image: sample(40, 30) })
+    for (typed, count) in [("  ", 0u64), ("Look here", 1u64)] {
+        let _ = update(mut s, .Down(ui.canvas.Pt.new(5.0, 5.0)), ui.Cmds.new<Msg>())
+        let _ = update(mut s, .Up, ui.Cmds.new<Msg>())
+        let _ = update(mut s, .Type(typed.clone()), ui.Cmds.new<Msg>())
+        let _ = update(mut s, .Commit, ui.Cmds.new<Msg>())
+        assert s.shots[0].marks.len() == count
+    }
+}
+
+test "each hotkey asks for its mode, and Record shows how long it has run" {
+    provide { ui.WindowHost } {
+        let s = State {}
+        let window = ui.Window.open(1080.0, 740.0, "", .Dark, ui.SurfaceMode.Headless {})
+        let scene = ui.Scene.new<Msg>(1080.0, 740.0)
+        frame(mut scene, mut window, s)
+        for i in 0..MODES.len() {
+            scene.input_with(mut s, .Key { key: .Hotkey { id: i.to_u32() }, mods: ui.Mods {} }, draw, update)
+            assert s.request is .Some(.Capture(mode)) && mode == MODES[i]
+        }
+        window.close()
+    }
+    assert clock(5) == "0:05"
+    assert clock(754) == "12:34"
+}
+
+test "the picker returns the dragged part at full resolution, and Escape returns nothing" {
+    provide { ui.WindowHost } {
+        // A display with two pixels per point.
+        let s = Picker { picture: ui.ImageId.none(), image: ui.Size { w: 800.0, h: 600.0 } }
+        let window = ui.Window.open(400.0, 300.0, "", .Dark, ui.SurfaceMode.Headless {})
+        let scene = ui.Scene.new<Pick>(400.0, 300.0)
+        let _ = scene.step_host_with(s, mut window, draw_picker)
+        // A click alone keeps the picker open.
+        scene.input_with(mut s, .Down { x: 50.0, y: 40.0 }, draw_picker, update_picker)
+        scene.input_with(mut s, .Up { x: 50.0, y: 40.0 }, draw_picker, update_picker)
+        assert !s.is_done && s.area is .None
+        scene.input_with(mut s, .Down { x: 150.0, y: 140.0 }, draw_picker, update_picker)
+        scene.input_with(mut s, .Move { x: 50.0, y: 40.0 }, draw_picker, update_picker)
+        scene.input_with(mut s, .Up { x: 50.0, y: 40.0 }, draw_picker, update_picker)
+        assert s.is_done
+        assert s.area is .Some(mark) && mark.bounds() == ui.Rect.new(100.0, 80.0, 200.0, 200.0)
+        scene.input_with(mut s, .Key { key: .Escape, mods: ui.Mods {} }, draw_picker, update_picker)
+        assert s.is_done && s.area is .None
+        window.close()
+    }
+}
+
+test "a part is recorded in the units and from the corner each recorder uses" {
+    let whole = ui.Rect.new(-1280.0, 100.0, 1280.0, 720.0)
+    let origin = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    // Two pixels per point, and an odd size.
+    let part = Selection { pixels: ui.Rect.new(20.0, 40.0, 303.0, 201.0), points: ui.Rect.new(10.0, 20.0, 151.5, 100.5) }
+    assert record_area(.MacOs, false, whole, .Some(part)) == .Some(ui.Rect.new(-1270.0, 120.0, 150.0, 100.0))
+    assert record_area(.Linux, true, origin, .Some(part)) == .Some(ui.Rect.new(10.0, 20.0, 150.0, 100.0))
+    assert record_area(.Linux, false, origin, .Some(part)) == .Some(ui.Rect.new(20.0, 40.0, 302.0, 200.0))
+    assert record_area(.Windows, false, origin, .Some(part)) == .Some(ui.Rect.new(20.0, 40.0, 302.0, 200.0))
+    assert record_area(.MacOs, false, whole, .None) == .Some(whole)
+    assert record_area(.Windows, false, origin, .None) is .None
+}
+
+test "the controls stay out of what is recorded" {
+    let desk = ui.Rect.new(0.0, 30.0, 1000.0, 700.0)
+    let (low, high) = (desk.y + desk.h - CONTROLS_HEIGHT - CONTROLS_MARGIN, desk.y + CONTROLS_MARGIN)
+    assert controls_spot(desk, .None) is .Some(at) && at.y == low && at.x == (1000.0 - CONTROLS_WIDTH) / 2.0
+    assert controls_spot(desk, .Some(ui.Rect.new(0.0, 30.0, 400.0, 700.0))) is .Some(at) && at.y == low
+    assert controls_spot(desk, .Some(ui.Rect.new(300.0, 400.0, 400.0, 330.0))) is .Some(at) && at.y == high
+    assert controls_spot(desk, .Some(ui.Rect.new(0.0, 0.0, 1000.0, 730.0))) is .None
+}
+
+test "the tray offers Stop only while recording, and every line has an action" {
+    assert tray_menu(true) == "4 Stop Recording\n-\n6 Quit Snapfang\n"
+    assert !tray_menu(false).contains("Stop")
+    for i in 0..MODES.len() { assert ACTIONS[i].1 == Request.Capture(MODES[i]) }
+}
+
+test "Stop in the controls asks to stop" {
+    provide { ui.WindowHost } {
+        let s = State { recording: .Some(65) }
+        let window = ui.Window.open(CONTROLS_WIDTH, CONTROLS_HEIGHT, "", .Dark, ui.SurfaceMode.Headless {})
+        let scene = ui.Scene.new<Msg>(CONTROLS_WIDTH, CONTROLS_HEIGHT)
+        let _ = scene.step_host_with(s, mut window, draw_controls)
+        scene.input_with(mut s, .Down { x: CONTROLS_WIDTH - 30.0, y: 24.0 }, draw_controls, update)
+        scene.input_with(mut s, .Up { x: CONTROLS_WIDTH - 30.0, y: 24.0 }, draw_controls, update)
+        assert s.request is .Some(.Stop)
+        window.close()
+    }
+}

@@ -1,0 +1,117 @@
+/// Records the screen to a video with a tool that runs beside the app until it is told to stop.
+namespace snapfang
+
+/// Runs a recorder until it reads `q`, its input closes, or the recorder ends by itself.
+/// The input closes when Snapfang goes away, so a recording never outlives it.
+const RECORD_SCRIPT: str = r#""$@" & recorder=$!
+while read -r line && [ "$line" != q ] && kill -0 "$recorder" 2> /dev/null; do :; done
+kill -INT "$recorder" 2> /dev/null
+wait "$recorder""#
+
+const EVEN_SIZE: str = "crop=trunc(iw/2)*2:trunc(ih/2)*2"
+
+/// Which part of the screen to record. None is all of it.
+/// Windows and X11 count in pixels, macOS and Wayland in points. macOS also counts from the main display,
+/// so it takes `whole`, the display on which the part was chosen.
+fn record_area(os: std.os.Os, is_wayland: bool, whole: ui.Rect, part: Option<Selection>) -> Option<ui.Rect> {
+    let is_mac = os is .MacOs
+    let .Some(chosen) = part else { return if is_mac { .Some(whole) } else { .None } }
+    let area = if is_mac || is_wayland { chosen.points } else { chosen.pixels }
+    // H.264 wants even sizes.
+    let (w, h) = ((area.w / 2.0).floor() * 2.0, (area.h / 2.0).floor() * 2.0)
+    .Some(ui.Rect.new((whole.x + area.x).floor(), (whole.y + area.y).floor(), w, h))
+}
+
+/// The command that records to `path` until `q` is written to it.
+/// `tool` is only read on Linux, and `output`, the number of the display, only on Windows.
+pub fn record_command(os: std.os.Os, tool: str, output: i32, area: Option<ui.Rect>, path: str) -> Vec<str> {
+    let at = area ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    let (x, y, w, h) = (at.x.to_i64(), at.y.to_i64(), at.w.to_i64(), at.h.to_i64())
+    let is_part = area is .Some(_)
+    let recorder: Vec<str> = match os {
+        .MacOs => ["/usr/sbin/screencapture", "-v", "-x", "-R", "$x,$y,$w,$h"]
+        .Windows => {
+            let part = if is_part { ":offset_x=$x:offset_y=$y:video_size=${w}x$h" } else { "" }
+            let source = "ddagrab=framerate=60:output_idx=$output$part,hwdownload,format=bgra,$EVEN_SIZE"
+            ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", source]
+        }
+        .Linux | .Wasm => match tool {
+            "gpu-screen-recorder" => if is_part {
+                ["gpu-screen-recorder", "-w", "region", "-region", "${w}x$h+$x+$y", "-f", "60", "-q", "ultra", "-o"]
+            } else {
+                ["gpu-screen-recorder", "-w", "screen", "-f", "60", "-q", "ultra", "-o"]
+            }
+            // -D records still screens too. Without it a video in which nothing moves has no frames.
+            "wf-recorder" => {
+                let grab: Vec<str> = [
+                    "wf-recorder", "-D", "-r", "60", "-c", "libx264", "-p", "crf=18", "-p", "preset=veryfast",
+                    "-x", "yuv420p", "-F", EVEN_SIZE,
+                ]
+                if is_part { for part in ["-g", "$x,$y ${w}x$h"] { grab.push(part.clone()) } }
+                grab.push("-f")
+                move grab
+            }
+            _ => {
+                let grab: Vec<str> = ["ffmpeg", "-loglevel", "error", "-f", "x11grab", "-framerate", "60"]
+                if is_part {
+                    for part in ["-grab_x", "$x", "-grab_y", "$y", "-video_size", "${w}x$h"] { grab.push(part.clone()) }
+                }
+                for part in ["-i", "", "-vf", EVEN_SIZE] { grab.push(part.clone()) }
+                move grab
+            }
+        }
+    }
+    if recorder[0] == "ffmpeg" {
+        // Quality 18 is where H.264 stops looking different from the screen.
+        for part in ["-c:v", "libx264", "-crf", "18", "-preset", "veryfast", "-pix_fmt", "yuv420p"] { recorder.push(part.clone()) }
+    }
+    recorder.push(path.clone())
+    // ffmpeg reads `q` on its own, and Windows has no signal to send it.
+    if os is .Windows { return move recorder }
+    let command: Vec<str> = ["/bin/sh", "-c", RECORD_SCRIPT, "sh"]
+    for part in recorder { command.push(part.clone()) }
+    move command
+}
+
+fn is_wayland() -> bool needs { std.sys.Env } { std.sys.Env.var("WAYLAND_DISPLAY") is .Some(_) }
+
+fn recorder() -> str needs { std.sys.Env, std.sys.Fs } fails { Failed } {
+    let tools: Vec<str> = match std.os.target() {
+        .Linux => if is_wayland() {
+            ["gpu-screen-recorder", "wf-recorder"]
+        } else {
+            ["gpu-screen-recorder", "ffmpeg"]
+        }
+        .Windows => ["ffmpeg"]
+        _ => return ""
+    }
+    first_installed(tools.view_of(), "record the screen")?
+}
+
+/// Records until the user stops it, and returns the path of the video.
+/// `turn` runs the window once and returns whether to go on.
+pub fn record(output: i32, area: Option<ui.Rect>, turn: |u64| -> bool) -> str
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process }
+    fails { Failed, std.sys.IoError }
+{
+    let path = new_path(if std.os.target() is .MacOs { "mov" } else { "mp4" })?
+    let command = std.sys.argv_command(record_command(std.os.target(), recorder()?, output, area, path))
+    let timer = std.time.Timer.start()
+    let child = std.sys.spawn_stdin(command)?
+    let (seconds, is_running) = (0u64, true)
+    while is_running && turn(seconds) {
+        let now = timer.elapsed_ms() / 1000
+        if now == seconds { continue }
+        seconds = now
+        is_running = try {
+            // Fails once the recorder is gone.
+            child.write_all("\n")?
+            true
+        } catch { std.sys.IoError { .. } => false }
+    }
+    // A recorder that already ended has nothing left to stop.
+    if is_running { try { child.write_all("q\n")? } catch { std.sys.IoError { .. } => is_running = false } }
+    let result = child.close()?
+    if !std.sys.Fs.exists(path)? { fail Failed { message: "The recording failed. ${result.stderr.trim()}" } }
+    move path
+}

@@ -1,0 +1,60 @@
+/// The icon in the system tray, and the one running Snapfang behind it.
+namespace snapfang
+
+/// Implemented in `native`, once for each system. Codes are places in `ACTIONS`.
+pub extern service TraySys {
+    /// Hands a code to a Snapfang that already runs. Returns 0 when there is none.
+    fn send(code: i32) -> i32 = "snapfang_tray_send"
+    fn open() = "snapfang_tray_open"
+    fn is_shown() -> i32 = "snapfang_tray_is_shown"
+    fn set(menu: [u8], title: [u8], is_recording: i32) = "snapfang_tray_set"
+    fn poll() -> i32 = "snapfang_tray_poll"
+    fn output_at(x: i32, y: i32) -> i32 = "snapfang_output_at"
+}
+
+/// What the tray can ask for, and what one Snapfang can ask of another.
+pub const ACTIONS: [(str, Request); 7] = [
+    ("Capture Region", .Capture(.Region)), ("Capture Screen", .Capture(.Screen)),
+    ("Record Screen", .Capture(.Record)), ("Record Region", .Capture(.RecordRegion)),
+    ("Stop Recording", .Stop), ("Show Snapfang", .Show), ("Quit Snapfang", .Quit),
+]
+
+/// Stands for a separator in a menu.
+const LINE: i32 = -1
+
+/// The menu as `TraySys.set` reads it.
+fn tray_menu(is_recording: bool) -> str {
+    let codes: Vec<i32> = if is_recording { [4, LINE, 6] } else { [0, 1, 2, 3, LINE, 5, 6] }
+    let menu = ""
+    for code in codes {
+        menu = if code == LINE { "$menu-\n" } else { "$menu$code ${ACTIONS[code.to_u64()].0}\n" }
+    }
+    move menu
+}
+
+/// What the user knows the tray as.
+fn tray_name() -> str { if std.os.target() is .MacOs { "menu bar" } else { "system tray" } }
+
+fn has_tray() -> bool needs { TraySys } { TraySys.is_shown() != 0 }
+
+/// Shows in the tray how long the recording has run, or that there is none.
+fn show_in_tray(recording: Option<u64>) needs { TraySys } {
+    match recording {
+        .Some(seconds) => TraySys.set(tray_menu(true), clock(seconds), 1)
+        .None => TraySys.set(tray_menu(false), "", 0)
+    }
+}
+
+/// What was chosen in the tray, or asked for by another Snapfang.
+fn poll_tray() -> Option<Request> needs { TraySys } {
+    let code = TraySys.poll()
+    if code < 0 || code.to_u64() >= ACTIONS.len() { .None } else { .Some(ACTIONS[code.to_u64()].1) }
+}
+
+/// Lets a Snapfang that already runs answer `request`. Returns whether there is one.
+fn hand_over(request: Request) -> bool needs { TraySys } {
+    for i in 0..ACTIONS.len() {
+        if ACTIONS[i].1 == request { return TraySys.send(i.to_i32()) != 0 }
+    }
+    false
+}

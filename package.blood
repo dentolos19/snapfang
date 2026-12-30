@@ -1,0 +1,30 @@
+Package {
+    name: "snapfang"
+    version: "0.1.0"
+    entry: "snapfang.main"
+    toolchain: "0.0.26"
+    deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }, Dep { name: "image", source: .Blood }]
+    ffi: Ffi {
+        symbols: ["snapfang_*"]
+        common: Link { include_dirs: ["native"] }
+        macos: Link {
+            c_sources: ["native/tray_mac.m"]
+            c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
+            frameworks: ["AppKit", "Foundation"]
+        }
+        linux: Link {
+            c_sources: ["native/tray_linux.c"]
+            c_flags: [
+                "-std=c23", "-Wall", "-Wextra", "-I/usr/include/dbus-1.0",
+                "-I/usr/lib/x86_64-linux-gnu/dbus-1.0/include", "-I/usr/lib/aarch64-linux-gnu/dbus-1.0/include",
+                "-I/usr/lib/dbus-1.0/include",
+            ]
+            libs: ["optional=dbus-1"]
+        }
+        windows: Link {
+            c_sources: ["native/tray_win.c"]
+            c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS", "-Wall", "-Wextra"]
+            libs: ["shell32", "user32", "gdi32", "dxgi", "dxguid"]
+        }
+    }
+}

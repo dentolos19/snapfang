@@ -1,0 +1,118 @@
+/// The region picker: a frozen picture of the display, over the whole display, to drag on.
+/// It is the same on every system, which is why none of the systems' own pickers are used.
+namespace snapfang
+
+struct Picker {
+    picture: ui.ImageId = ui.ImageId.none()
+    image: ui.Size
+    area: Option<Mark> = .None
+    is_done: bool = false
+}
+
+@derive(Copy)
+pub enum Pick { Down(ui.canvas.Pt), Drag(ui.canvas.Pt), Up, Cancel }
+
+fn update_picker(mut s: Picker, move msg: Pick, move cmds: ui.Cmds<Pick>) -> ui.Cmds<Pick> {
+    match move msg {
+        .Down(at) => s.area = .Some(Mark { tool: .Crop, points: [at, at], color: color_at(0), width: 1.0 })
+        .Drag(to) => if std.mem.replace(mut s.area, .None) is .Some(mark) {
+            s.area = .Some(Mark { points: [mark.points[0], to], ..mark })
+        }
+        // A click picks nothing and leaves the picker open.
+        .Up => if s.area is .Some(mark) && mark.is_visible() { s.is_done = true } else { s.area = .None }
+        .Cancel => { s.area = .None; s.is_done = true }
+    }
+    move cmds
+}
+
+fn draw_picker(s: Picker, mut v: ui.View<Pick>) {
+    v.key(.Escape, ui.Mods {}, .Cancel)
+    let window = v.vp()
+    let (w, h) = (s.image.w, s.image.h)
+    let scale = (window.w / w).min(window.h / h)
+    let size = ui.Size { w: w * scale, h: h * scale }
+    v.col("root", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.stack("picture", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h } }) { mut v =>
+            v.image("picture", size, s.picture)
+            v.stack("area", ui.Box.fill()) { mut v =>
+                match s.area {
+                    .Some(mark) => paint_mark(mut v, mark, size, scale)
+                    .None => hint(mut v, size)
+                }
+            }
+        }
+        v.on_input { move e =>
+            let at = ui.canvas.Pt.new((e.x / scale).max(0.0).min(w), (e.y / scale).max(0.0).min(h))
+            match e.kind {
+                .Down { button, .. } => if button is .Left { .Send(.Down(at)) } else { .Pass }
+                .Move => if s.area is .Some(_) { .Send(.Drag(at)) } else { .Pass }
+                .Up { .. } => .Send(.Up)
+                _ => .Pass
+            }
+        }
+    }
+}
+
+fn hint(mut v: ui.View<Pick>, size: ui.Size) {
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.35)) })
+    v.col("hint", ui.Box { style: shade, w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, align: .Center, justify: .Center }) { mut v =>
+        let label = v.style(ui.Style { bg: .Some(ui.Theme.dark().bg), radius: 8.0 })
+        let text = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(ui.Theme.dark().text) })
+        v.row("label", ui.Box { style: label, w: .Hug, h: .Hug, pad: ui.Insets.xy(16.0, 10.0) }) { mut v =>
+            v.text("text", "Drag to select. Press Escape to cancel.", text)
+        }
+    }
+}
+
+/// Opens a window over the whole display. It stays hidden until it has something to show.
+fn open_overlay(frame: ui.Rect) -> ui.Window needs { ui.WindowHost } {
+    // Linux compositors place windows themselves, but all of them can make one full screen.
+    if std.os.target() is .Linux {
+        let window = ui.Window.open(frame.w, frame.h, "Snapfang", .Dark, .Standard {})
+        let _ = ui.WindowHost.toggle_fullscreen(window.host_handle())
+        return move window
+    }
+    // macOS gives a panel the keyboard without leaving the app in front, and Windows does not.
+    let focus: ui.PanelFocus = if std.os.target() is .MacOs { .NonActivating } else { .Activating }
+    let window = ui.Window.open(frame.w, frame.h, "Snapfang", .Dark, .FloatingPanel { start_hidden: true, focus })
+    let _ = window.set_window_level(.ScreenSaver)
+    let _ = window.set_panel_origin(frame.x, frame.y)
+    move window
+}
+
+/// A part of the screen, in the pixels of the picture it was chosen on and in the system's own points.
+@derive(Copy)
+pub struct Selection {
+    pixels: ui.Rect
+    points: ui.Rect
+}
+
+/// How many points one pixel of a picture is, when the picture fills a window of `view` points.
+fn points_per_pixel(img: ui.Size, view: ui.Size, display: Option<ui.DisplayMetrics>) -> f32 {
+    // With several displays Linux captures all of them, and the window then shows them smaller than they are.
+    // shortcut: assumes that they share one whole scale, ask the compositor for each when they do not.
+    if display is .Some(at) && std.os.target() is .Linux && (at.frame_rect().w * at.scale - img.w).abs() > 1.0 {
+        return 1.0 / at.scale
+    }
+    view.w / img.w
+}
+
+/// Lets the user drag over `img` and returns the part, or none when they cancel.
+pub fn pick(img: image.Image, display: Option<ui.DisplayMetrics>) -> Option<Selection> needs { ui.WindowHost } {
+    let frame = match display { .Some(d) => d.frame_rect(), .None => ui.Rect.new(0.0, 0.0, 1280.0, 800.0) }
+    let window = open_overlay(frame)
+    defer window.close()
+    let size = ui.Size { w: img.w.to_f32(), h: img.h.to_f32() }
+    let picture = window.upload_image(img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
+    let s = Picker { picture, image: size }
+    let scene = ui.Scene.new<Pick>(frame.w, frame.h)
+    let is_shown = false
+    while !s.is_done {
+        let state = turn(mut window, 12, mut scene, mut s, draw_picker, update_picker)
+        if state is .Closed || state is .Quit { return .None }
+        if !is_shown { window.set_visible(true); is_shown = true }
+    }
+    let .Some(mark) = s.area else { return .None }
+    let (area, scale) = (mark.bounds(), points_per_pixel(size, scene.vp(), display))
+    .Some(Selection { pixels: area, points: ui.Rect.new(area.x * scale, area.y * scale, area.w * scale, area.h * scale) })
+}
