@@ -28,7 +28,7 @@ struct Settings {
     has_desktop_keys: bool = true
     /// Whether the desktop has allowed screenshots, where it has to be asked.
     is_shot_allowed: bool = false
-    /// Lets GNOME share the same screen again without asking.
+    /// Lets the desktop share the same screen again without asking.
     screen_token: str = ""
     /// The user's own, in the order of `MODES`.
     keys: Vec<Shortcut> = default_keys(std.os.target())

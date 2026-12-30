@@ -141,7 +141,7 @@ fn capture_shot(mut s: State, mode: Mode, display: Option<ui.DisplayMetrics>, ex
     .None
 }
 
-/// Waits until GNOME shares the screen that has `part`, or any. Returns none when the app quits meanwhile.
+/// Waits until the desktop shares the screen that has `part`, or any. Returns none when the app quits meanwhile.
 fn share_screen(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, part: Option<Selection>) -> Option<SharedScreen>
     needs { TraySys, std.sys.Env, std.sys.Fs, ui.WindowHost }
     fails { Failed }
@@ -160,8 +160,12 @@ fn share_screen(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, p
         // Each token works once, so a new one is saved before anything can go wrong.
         s.settings.screen_token = screen.token.clone()
         try { save_settings(s.settings)? } catch { Failed { .. } | std.sys.IoError { .. } => s.is_unsaved = true }
-        // With several screens, only the user knows which one to record, unless there is a part of one.
-        let is_right = match part { .Some(chosen) => screen.area_of(chosen.pixels) is .Some(_), .None => !screen.has_others || token.is_empty() }
+        // With several screens, only the user knows which one to record, unless there is a part of one. Plasma can also share an
+        // area, which has no place, and only the user knows whether that is still wanted.
+        let is_right = match part {
+            .Some(chosen) => screen.area_of(chosen) is .Some(_)
+            .None => token.is_empty() || (!screen.has_others && screen.at.w > 0.0)
+        }
         if is_right { return .Some(move screen) }
         if token.is_empty() { fail Failed { message: "The part you chose is on another screen. Share the one that it is on." } }
         token = ""
@@ -181,7 +185,7 @@ fn record_screen(
         defer TraySys.portal_end_screen()
         if is_recorded_by_portal() {
             let .Some(shared) = share_screen(mut window, mut scene, mut s, part)? else { return false }
-            area = if part is .Some(chosen) { shared.area_of(chosen.pixels) } else { .None }
+            area = if part is .Some(chosen) { shared.area_of(chosen) } else { .None }
             screen = .Some(move shared)
         }
         let controls = open_controls(display, part)

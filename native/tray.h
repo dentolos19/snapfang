@@ -50,11 +50,11 @@ void snapfang_portal_ask_shot(void);
 // Writes the address of the file that was asked for to `into` and returns how long that is, 0 when the desktop refused,
 // and -1 while there is no answer.
 int32_t snapfang_portal_shot(uint8_t *into, size_t into_len);
-// Asks GNOME to share one screen, and ends the last one. The user chooses it, unless `token` is from an earlier answer.
+// Asks the desktop of Linux to share one screen, and ends the last one. The user chooses it, unless `token` is from an earlier answer.
 void snapfang_portal_ask_screen(const uint8_t *token, size_t token_len);
 // Writes the answer to `into` and returns how long that is, 0 when nothing was shared, and -1 while there is no answer. It
-// has the file descriptor of a PipeWire connection, the node there, the place and size of the screen in the pixels of a
-// screenshot, its own size in pixels, whether there are other screens, and the next token, if any, with spaces between them.
+// has the file descriptor of a PipeWire connection, the node there, the place and size of the screen among all of them
+// and their width together, in points, its own size in pixels, whether there are other screens, and the next token, if any, with spaces between them.
 int32_t snapfang_portal_screen(uint8_t *into, size_t into_len);
 void snapfang_portal_end_screen(void);
 // Whether the main window has to draw its own title bar, which only some desktops of Wayland leave to it: 0 when not,

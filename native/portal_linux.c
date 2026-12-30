@@ -1,4 +1,5 @@
-// Keys that work from any app on Wayland, and screenshots and recordings on GNOME. Apps have to ask the desktop portal.
+// Keys that work from any app on Wayland, screenshots on GNOME, and recordings on GNOME and KDE Plasma. Apps have to ask
+// the desktop portal.
 // It answers with signals.
 #define _GNU_SOURCE
 #include "tray.h"
@@ -7,12 +8,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <wayland-client.h>
 
 #define PORTAL "org.freedesktop.portal.Desktop"
 #define PORTAL_PATH "/org/freedesktop/portal/desktop"
 #define SHORTCUTS "org.freedesktop.portal.GlobalShortcuts"
 #define SCREENCAST "org.freedesktop.portal.ScreenCast"
-#define DISPLAYS "org.gnome.Mutter.DisplayConfig"
 // The name of the desktop file, which tells the user who asks.
 #define APP_ID "snapfang"
 
@@ -29,10 +30,10 @@ static dbus_uint32_t change_call, shot_call;
 static bool is_shot_done;
 static char shot[4096];
 
-// The displays as GNOME arranges them. Scales are 1 where it arranges them in pixels.
-static struct { int32_t x, y; double scale; } displays[16];
+// The displays: where they are and how large in points, and how large in pixels.
+static struct display { struct wl_proxy *output, *details; int32_t at[2], size[2], pixels[2]; bool is_turned; } displays[16];
 static size_t display_count;
-static dbus_uint32_t displays_call, cast_call;
+static dbus_uint32_t cast_call;
 static char cast[256], old_token[256], screen[512];
 static int remote = -1;
 static bool is_screen_done;
@@ -171,13 +172,6 @@ static DBusMessage *session_call(const char *interface, const char *answer, cons
     return call;
 }
 
-static void ask_for_cast(void) {
-    static unsigned count;
-    char name[32];
-    snprintf(name, sizeof(name), "snapfang_cast_%u", count++);
-    cast_call = send_call(session_call(SCREENCAST, "snapfang_cast", name));
-}
-
 // Asks for one whole display with the pointer in the picture, and to be told a token that skips the question next time.
 static void choose_source(void) {
     DBusMessage *call = portal_call(SCREENCAST, "SelectSources");
@@ -233,51 +227,92 @@ static bool find_pair(DBusMessageIter *all, const char *name, int32_t pair[2]) {
     return true;
 }
 
+// Every Wayland desktop tells its real scales in this protocol, which libwayland does not come with.
+static const struct wl_interface xdg_output;
+static const struct wl_interface *const output_types[] = {&xdg_output, &wl_output_interface};
+static const struct wl_interface *const no_types[2];
+static const struct wl_message manager_requests[] = {{"destroy", "", (const struct wl_interface **)no_types}, {"get_xdg_output", "no", (const struct wl_interface **)output_types}};
+static const struct wl_message output_requests[] = {{"destroy", "", (const struct wl_interface **)no_types}};
+static const struct wl_message output_events[] = {
+    {"logical_position", "ii", (const struct wl_interface **)no_types}, {"logical_size", "ii", (const struct wl_interface **)no_types},
+    {"done", "", (const struct wl_interface **)no_types}, {"name", "2s", (const struct wl_interface **)no_types},
+    {"description", "2s", (const struct wl_interface **)no_types},
+};
+static const struct wl_interface output_manager = {"zxdg_output_manager_v1", 3, 2, manager_requests, 0, NULL};
+static const struct wl_interface xdg_output = {"zxdg_output_v1", 3, 1, output_requests, 5, output_events};
+
+static void note_position(void *to, struct wl_proxy *, int32_t x, int32_t y) { struct display *it = to; it->at[0] = x, it->at[1] = y; }
+static void note_size(void *to, struct wl_proxy *, int32_t w, int32_t h) { struct display *it = to; it->size[0] = w, it->size[1] = h; }
+static void note_geometry(void *to, struct wl_output *, int32_t, int32_t, int32_t, int32_t, int32_t, const char *, const char *, int32_t turn) {
+    ((struct display *)to)->is_turned = turn % 2;
+}
+static void note_mode(void *to, struct wl_output *, uint32_t flags, int32_t w, int32_t h, int32_t) {
+    struct display *it = to;
+    if (flags & WL_OUTPUT_MODE_CURRENT) it->pixels[0] = w, it->pixels[1] = h;
+}
+static void ignore_done(void *, struct wl_proxy *) {}
+static void ignore_text(void *, struct wl_proxy *, const char *) {}
+static void ignore_global(void *, struct wl_registry *, uint32_t) {}
+
+static void note_global(void *manager, struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version) {
+    static const struct wl_output_listener listener = {.geometry = note_geometry, .mode = note_mode};
+    if (strcmp(interface, output_manager.name) == 0) {
+        *(struct wl_proxy **)manager = wl_registry_bind(registry, name, &output_manager, version < 3 ? version : 3);
+    } else if (strcmp(interface, wl_output_interface.name) == 0 && display_count < sizeof(displays) / sizeof(displays[0])) {
+        struct display *it = &displays[display_count++];
+        *it = (struct display){.output = wl_registry_bind(registry, name, &wl_output_interface, 1)};
+        wl_output_add_listener((struct wl_output *)it->output, &listener, it);
+    }
+}
+
+// Asks on a connection of its own, which is gone right after.
+static void read_displays(void) {
+    static const struct wl_registry_listener listener = {note_global, ignore_global};
+    static const struct { void (*position)(void *, struct wl_proxy *, int32_t, int32_t), (*size)(void *, struct wl_proxy *, int32_t, int32_t);
+        void (*done)(void *, struct wl_proxy *), (*name)(void *, struct wl_proxy *, const char *), (*description)(void *, struct wl_proxy *, const char *); }
+        listeners = {note_position, note_size, ignore_done, ignore_text, ignore_text};
+    display_count = 0;
+    struct wl_display *desktop = wl_display_connect(NULL);
+    if (!desktop) return;
+    struct wl_proxy *manager = NULL;
+    wl_registry_add_listener(wl_display_get_registry(desktop), &listener, &manager);
+    wl_display_roundtrip(desktop);
+    for (size_t i = 0; manager && i < display_count; i++) {
+        displays[i].details = wl_proxy_marshal_flags(manager, 1, &xdg_output, wl_proxy_get_version(manager), 0, NULL, displays[i].output);
+        wl_proxy_add_listener(displays[i].details, (void (**)(void))&listeners, &displays[i]);
+    }
+    wl_display_roundtrip(desktop);
+    wl_display_disconnect(desktop);
+}
+
 // Keeps what `snapfang_portal_screen` tells about the first stream, except for the connection.
 static bool take_screen(DBusMessageIter *answer) {
     DBusMessageIter streams, list, item;
     dbus_uint32_t node;
-    int32_t at[2], size[2];
     if (!find_value(answer, "streams", DBUS_TYPE_ARRAY, &streams)) return false;
     dbus_message_iter_recurse(&streams, &list);
     if (dbus_message_iter_get_arg_type(&list) != DBUS_TYPE_STRUCT) return false;
     dbus_message_iter_recurse(&list, &item);
     dbus_message_iter_get_basic(&item, &node);
     dbus_message_iter_next(&item);
-    if (!find_pair(&item, "position", at) || !find_pair(&item, "size", size)) return false;
-    // GNOME draws a screenshot of all displays at the largest of their scales.
-    double own = 1, largest = 0;
+    // Plasma can also share an area, without saying where it is. Then it has no size here, and no part is on it.
+    struct display shared = {0};
+    int32_t at[2], from[2] = {INT32_MAX, INT32_MAX}, end = INT32_MIN;
+    bool is_placed = find_pair(&item, "position", at);
     for (size_t i = 0; i < display_count; i++) {
-        if (displays[i].x == at[0] && displays[i].y == at[1]) own = displays[i].scale;
-        if (displays[i].scale > largest) largest = displays[i].scale;
+        struct display it = displays[i];
+        if (it.size[0] <= 0) continue;
+        if (it.is_turned) it.pixels[0] = displays[i].pixels[1], it.pixels[1] = displays[i].pixels[0];
+        if (is_placed && it.at[0] == at[0] && it.at[1] == at[1]) shared = it;
+        if (it.at[0] < from[0]) from[0] = it.at[0];
+        if (it.at[1] < from[1]) from[1] = it.at[1];
+        if (it.at[0] + it.size[0] > end) end = it.at[0] + it.size[0];
     }
-    if (largest == 0) largest = 1;
     char token[256];
     copy_value(answer, "restore_token", token, sizeof(token));
-    snprintf(screen, sizeof(screen), "%u %d %d %d %d %d %d %d %s", node, (int)(at[0] * largest + 0.5), (int)(at[1] * largest + 0.5),
-             (int)(size[0] * largest + 0.5), (int)(size[1] * largest + 0.5), (int)(size[0] * own + 0.5), (int)(size[1] * own + 0.5),
-             display_count > 1, token);
+    snprintf(screen, sizeof(screen), "%u %d %d %d %d %d %d %d %d %s", node, shared.at[0] - from[0], shared.at[1] - from[1], shared.size[0], shared.size[1],
+             end > from[0] ? end - from[0] : 0, shared.pixels[0], shared.pixels[1], display_count > 1, token);
     return true;
-}
-
-static void take_displays(DBusMessageIter *from) {
-    DBusMessageIter list, item;
-    dbus_uint32_t layout = 1;
-    display_count = 0;
-    // A number and the monitors come before the displays, and the properties after them.
-    if (!dbus_message_iter_next(from) || !dbus_message_iter_next(from) || dbus_message_iter_get_arg_type(from) != DBUS_TYPE_ARRAY) return;
-    for (dbus_message_iter_recurse(from, &list); dbus_message_iter_get_arg_type(&list) == DBUS_TYPE_STRUCT; dbus_message_iter_next(&list)) {
-        if (display_count == sizeof(displays) / sizeof(displays[0])) break;
-        dbus_message_iter_recurse(&list, &item);
-        dbus_message_iter_get_basic(&item, &displays[display_count].x);
-        dbus_message_iter_next(&item);
-        dbus_message_iter_get_basic(&item, &displays[display_count].y);
-        dbus_message_iter_next(&item);
-        dbus_message_iter_get_basic(&item, &displays[display_count++].scale);
-    }
-    DBusMessageIter value;
-    if (dbus_message_iter_next(from) && find_value(from, "layout-mode", DBUS_TYPE_UINT32, &value)) dbus_message_iter_get_basic(&value, &layout);
-    if (layout == 2) for (size_t i = 0; i < display_count; i++) displays[i].scale = 1;
 }
 
 static void take_response(const char *request, DBusMessageIter *from) {
@@ -316,7 +351,6 @@ static void handle(DBusMessage *message) {
         if (call == shot_call) is_shot_done = true;
         // Older portals cannot open the settings for this.
         if (call == change_call) news = FIXED;
-        if (call == displays_call) ask_for_cast();
         if (call == cast_call && cast[0] && old_token[0]) {
             // An old token is an error instead of a question.
             old_token[0] = 0;
@@ -329,10 +363,7 @@ static void handle(DBusMessage *message) {
     }
     if (dbus_message_get_type(message) == DBUS_MESSAGE_TYPE_METHOD_RETURN && dbus_message_iter_init(message, &from)) {
         dbus_uint32_t call = dbus_message_get_reply_serial(message);
-        if (call == displays_call) {
-            take_displays(&from);
-            ask_for_cast();
-        } else if (call == cast_call && dbus_message_iter_get_arg_type(&from) == DBUS_TYPE_UNIX_FD) {
+        if (call == cast_call && dbus_message_iter_get_arg_type(&from) == DBUS_TYPE_UNIX_FD) {
             int own;
             dbus_message_iter_get_basic(&from, &own);
             // The recorder inherits this one, unlike what D-Bus opens.
@@ -443,7 +474,11 @@ void snapfang_portal_ask_screen(const uint8_t *token, size_t token_len) {
     is_screen_done = !connect_portal();
     if (is_screen_done) return;
     snprintf(old_token, sizeof(old_token), "%.*s", (int)token_len, (const char *)token);
-    displays_call = send_call(dbus_message_new_method_call(DISPLAYS, "/org/gnome/Mutter/DisplayConfig", DISPLAYS, "GetCurrentState"));
+    read_displays();
+    static unsigned count;
+    char name[32];
+    snprintf(name, sizeof(name), "snapfang_cast_%u", count++);
+    cast_call = send_call(session_call(SCREENCAST, "snapfang_cast", name));
 }
 
 int32_t snapfang_portal_screen(uint8_t *into, size_t into_len) {

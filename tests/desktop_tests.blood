@@ -4,8 +4,9 @@ namespace snapfang
 fn gnome_state() -> State { State { has_keys: false, can_ask_keys: true, frame: .Own } }
 
 test "the desktop's keys are read however it writes them" {
-    assert wanted_keys_text().starts_with("0 CTRL+SHIFT+1 Capture Region\n1 CTRL+SHIFT+2 Capture Screen\n")
-    assert wanted_keys_text().ends_with("7 CTRL+SHIFT+5 Capture Scroll\n")
+    assert wanted_keys_text(false).starts_with("0 CTRL+SHIFT+1 Capture Region\n1 CTRL+SHIFT+2 Capture Screen\n")
+    assert wanted_keys_text(false).ends_with("7 CTRL+SHIFT+5 Capture Scroll\n")
+    assert wanted_keys_text(true).starts_with("0 CTRL+ALT+1 Capture Region\n") && !wanted_keys_text(true).contains("SHIFT")
     for (trigger, caps) in [
         ("Press <Shift><Control>1", ["Ctrl", "Shift", "1"]), ("Ctrl+Shift+1", ["Ctrl", "Shift", "1"]), ("<Super><Alt>a", ["Alt", "Super", "A"]),
     ] { assert trigger_caps(trigger) == caps.to_vec() }
@@ -126,18 +127,27 @@ test "the keys taken from GNOME show in place of the user's own" {
     assert s.caps_for(0) == ["Ctrl", "Shift", "1"] && !s.is_locked(.Region)
 }
 
-test "a part is found on the screen that GNOME shares" {
-    let .Some(only) = shared_screen("7 82 0 0 2880 1800 2880 1800 0 token") else { assert false; return }
+fn part_of(picture_w: f32, x: f32, y: f32, w: f32, h: f32) -> Selection {
+    Selection { pixels: ui.Rect.new(x, y, w, h), picture_w, points: ui.Rect.new(0.0, 0.0, 0.0, 0.0) }
+}
+
+test "a part is found on the screen that the desktop shares" {
+    let .Some(only) = shared_screen("7 82 0 0 1728 1080 1728 2880 1800 0 token") else { assert false; return }
     assert only.fd == "7" && only.node == "82" && only.token == "token" && !only.has_others
-    assert only.area_of(ui.Rect.new(301.5, 200.0, 581.0, 500.0)) == .Some(ui.Rect.new(301.0, 200.0, 580.0, 500.0))
+    assert only.area_of(part_of(2880.0, 301.4, 200.0, 581.0, 500.0)) == .Some(ui.Rect.new(301.0, 200.0, 580.0, 500.0))
     // A screen of half the scale beside it, which the screenshot shows twice as large.
-    let .Some(second) = shared_screen("7 83 2880 0 3840 2160 1920 1080 1 ") else { assert false; return }
-    assert second.has_others && second.token.is_empty() && second.area_of(ui.Rect.new(100.0, 100.0, 200.0, 200.0)) is .None
-    assert second.area_of(ui.Rect.new(3080.0, 100.0, 400.0, 200.0)) == .Some(ui.Rect.new(100.0, 50.0, 200.0, 100.0))
+    let .Some(second) = shared_screen("7 83 1440 0 1920 1080 3360 1920 1080 1 ") else { assert false; return }
+    assert second.has_others && second.token.is_empty() && second.area_of(part_of(6720.0, 100.0, 100.0, 200.0, 200.0)) is .None
+    assert second.area_of(part_of(6720.0, 3080.0, 100.0, 400.0, 200.0)) == .Some(ui.Rect.new(100.0, 50.0, 200.0, 100.0))
     // What hangs over the edge is not on the screen.
-    assert second.area_of(ui.Rect.new(2780.0, 2000.0, 400.0, 300.0)) == .Some(ui.Rect.new(0.0, 1000.0, 150.0, 80.0))
-    assert shared_screen("") is .None && shared_screen("7 82 a b c d e f 0 ") is .None
+    assert second.area_of(part_of(6720.0, 2780.0, 2000.0, 400.0, 300.0)) == .Some(ui.Rect.new(0.0, 1000.0, 150.0, 80.0))
+    // The same part in a screenshot of another scale.
+    assert second.area_of(part_of(10080.0, 4620.0, 150.0, 600.0, 300.0)) == .Some(ui.Rect.new(100.0, 50.0, 200.0, 100.0))
+    // Plasma also shares an area, without its place.
+    let .Some(area) = shared_screen("7 84 0 0 0 0 0 0 0 0 token") else { assert false; return }
+    assert area.area_of(part_of(2880.0, 0.0, 0.0, 200.0, 200.0)) is .None
+    assert shared_screen("") is .None && shared_screen("7 82 a b c d e f g 0 ") is .None
     let argv = shared_command(second, .Some(ui.Rect.new(100.0, 50.0, 200.0, 100.0)), "/tmp/a b.mp4")
-    assert argv.contains("fd=7") && argv.contains("path=83") && argv.contains("right=1620") && argv.contains("bottom=930")
+    assert argv.contains("fd=7") && argv.contains("path=83") && argv.contains("video/x-raw,width=1920,height=1080") && argv.contains("right=1620") && argv.contains("bottom=930")
     assert argv[argv.len() - 1] == "location=/tmp/a b.mp4" && !shared_command(second, .None, "/tmp/a.mp4").contains("videocrop")
 }

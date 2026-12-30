@@ -486,7 +486,7 @@ test "a part is recorded in the units and from the corner each recorder uses" {
     let whole = ui.Rect.new(-1280.0, 100.0, 1280.0, 720.0)
     let origin = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
     // Two pixels per point, and an odd size.
-    let part = Selection { pixels: ui.Rect.new(20.0, 40.0, 303.0, 201.0), points: ui.Rect.new(10.0, 20.0, 151.5, 100.5) }
+    let part = Selection { pixels: ui.Rect.new(20.0, 40.0, 303.0, 201.0), picture_w: 2880.0, points: ui.Rect.new(10.0, 20.0, 151.5, 100.5) }
     assert record_area(.MacOs, false, whole, .Some(part)) == .Some(ui.Rect.new(-1270.0, 120.0, 150.0, 100.0))
     assert record_area(.Linux, true, origin, .Some(part)) == .Some(ui.Rect.new(10.0, 20.0, 150.0, 100.0))
     assert record_area(.Linux, false, origin, .Some(part)) == .Some(ui.Rect.new(20.0, 40.0, 302.0, 200.0))

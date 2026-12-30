@@ -13,7 +13,7 @@ const GNOME_FOLDER: str = "/org/gnome/settings-daemon/plugins/media-keys/custom-
 const GNOME_KEYS: [(str, Mode); 3] = [("show-screenshot-ui", .Region), ("screenshot", .Screen), ("show-screen-recording-ui", .RecordRegion)]
 
 fn is_gnome() -> bool needs { std.sys.Env, std.sys.Fs } {
-    is_gnome_desktop() && (std.sys.Fs.exists(GSETTINGS) catch { std.sys.IoError { .. } => false })
+    is_desktop("GNOME") && (std.sys.Fs.exists(GSETTINGS) catch { std.sys.IoError { .. } => false })
 }
 
 /// Runs `gsettings` and returns what it says.

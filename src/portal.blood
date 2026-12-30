@@ -1,11 +1,13 @@
-/// What an app has to ask the desktop for on Wayland: keys that work from any app, and screenshots and recordings on GNOME.
+/// What an app has to ask the desktop for on Wayland: keys that work from any app, screenshots on GNOME, and
+/// recordings on GNOME and KDE Plasma.
 namespace snapfang
 
-/// The keys to ask the desktop for, as `TraySys.portal_ask_keys` reads them.
-fn wanted_keys_text() -> str {
-    let text = ""
+/// The keys to ask the desktop for, as `TraySys.portal_ask_keys` reads them. With Shift, KDE Plasma looks for the sign above
+/// the digit, so it would list Ctrl + Shift + 1 but never hear it.
+fn wanted_keys_text(is_kde: bool) -> str {
+    let (text, mods) = ("", if is_kde { "CTRL+ALT" } else { "CTRL+SHIFT" })
     for i in 0..MODES.len() {
-        text = "$text${action_code(.Capture(MODES[i]))} CTRL+SHIFT+${i + 1} ${MODES[i].action_name()}\n"
+        text = "$text${action_code(.Capture(MODES[i]))} $mods+${i + 1} ${MODES[i].action_name()}\n"
     }
     move text
 }
@@ -44,12 +46,12 @@ fn desktop_keys(text: str) -> Vec<(Mode, Vec<str>)> {
 }
 
 /// Asks the desktop for keys, or only whether it has any once the user refused them.
-fn ask_desktop_for_keys(s: State) needs { TraySys } {
-    TraySys.portal_ask_keys(if s.settings.has_desktop_keys { wanted_keys_text() } else { "" })
+fn ask_desktop_for_keys(s: State) needs { TraySys, std.sys.Env } {
+    TraySys.portal_ask_keys(if s.settings.has_desktop_keys { wanted_keys_text(is_desktop("KDE")) } else { "" })
 }
 
 /// Opens where the user chooses the keys: the question of the desktop, or its settings once there are some.
-fn change_desktop_keys(mut s: State) needs { TraySys } {
+fn change_desktop_keys(mut s: State) needs { TraySys, std.sys.Env } {
     if !s.desktop_keys.is_empty() { TraySys.portal_change_keys(); return }
     s.settings.has_desktop_keys = true
     ask_desktop_for_keys(s)
@@ -86,12 +88,12 @@ fn State.caps_for(s: State, i: u64) -> Vec<str> {
     s.settings.keys_for(std.os.target(), i).caps(std.os.target())
 }
 
-fn is_gnome_desktop() -> bool needs { std.sys.Env } { (std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "").contains("GNOME") }
+fn is_desktop(name: str) -> bool needs { std.sys.Env } { (std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "").contains(name) }
 
 /// Whether the desktop has to take the screenshot, because it lets no tool do it or none is installed.
 fn is_shot_by_portal() -> bool needs { std.sys.Env, std.sys.Fs } {
     if !(std.os.target() is .Linux) || !is_wayland() { return false }
-    if is_gnome_desktop() { return true }
+    if is_desktop("GNOME") { return true }
     for tool in WAYLAND_TOOLS { if std.sys.which(tool, .BinaryOnly) is .Some(_) { return false } }
     true
 }
@@ -128,13 +130,14 @@ fn portal_file(address: [u8]) -> Option<str> {
     .Some(move path)
 }
 
-/// A screen that GNOME shares while it is recorded.
+/// A screen that the desktop shares while it is recorded.
 struct SharedScreen {
     /// The connection that has it, and its number there, as GStreamer takes them.
     fd: str
     node: str
-    /// Where it is in a screenshot of all displays, and its own size, which differs where displays have several scales.
+    /// Where it is among all displays and how wide those are together, in points, and its own size in pixels.
     at: ui.Rect
+    all_w: f32
     size: ui.Size
     has_others: bool
     /// Shares it again without asking. Empty when the user does not want that.
@@ -144,11 +147,11 @@ struct SharedScreen {
 /// Reads what `TraySys.portal_screen` writes.
 fn shared_screen(text: str) -> Option<SharedScreen> {
     let parts = text.split(" ")
-    if parts.len() < 9 { return .None }
-    let numbers = try { [ std.num.parse_i64(parts[i])?.to_f32() for i in 2..8 ] } catch { std.Malformed | std.Overflow => return .None }
+    if parts.len() < 10 { return .None }
+    let numbers = try { [ std.num.parse_i64(parts[i])?.to_f32() for i in 2..9 ] } catch { std.Malformed | std.Overflow => return .None }
     .Some(SharedScreen {
         fd: parts[0].clone(), node: parts[1].clone(), at: ui.Rect.new(numbers[0], numbers[1], numbers[2], numbers[3]),
-        size: ui.Size { w: numbers[4], h: numbers[5] }, has_others: parts[8] == "1", token: if parts.len() > 9 { parts[9].clone() } else { "" },
+        all_w: numbers[4], size: ui.Size { w: numbers[5], h: numbers[6] }, has_others: parts[9] == "1", token: if parts.len() > 10 { parts[10].clone() } else { "" },
     })
 }
 
@@ -158,18 +161,21 @@ fn read_shared_screen() -> Option<SharedScreen> needs { TraySys } fails { Failed
     let len = { let space = into.slice_mut(0, 1024); TraySys.portal_screen(mut space) }
     if len < 0 { return .None }
     let answer = try { shared_screen(std.text.from_utf8_slice(into[0..len.to_u64()])?) } catch { std.Malformed { .. } => .None }
-    let .Some(screen) = move answer else { fail Failed { message: "GNOME shared no screen, so nothing was recorded." } }
+    let .Some(screen) = move answer else { fail Failed { message: "Your desktop shared no screen, so nothing was recorded." } }
     .Some(move screen)
 }
 
-/// Where a part of a screenshot is on the screen, in its own pixels. None when most of it is on another one.
-fn SharedScreen.area_of(screen: SharedScreen, part: ui.Rect) -> Option<ui.Rect> {
-    let (at, size) = (screen.at, screen.size)
+/// Where a part of a screenshot of all displays is on the screen, in its own pixels. None when most of it is on another one.
+/// With several scales, GNOME draws the screenshot at the largest one, and Plasma rounds that up. So its width tells the scale.
+fn SharedScreen.area_of(screen: SharedScreen, chosen: Selection) -> Option<ui.Rect> {
+    if screen.at.w <= 0.0 { return .None }
+    let (part, size, shot_scale) = (chosen.pixels, screen.size, chosen.picture_w / screen.all_w)
+    let at = ui.Rect.new(screen.at.x * shot_scale, screen.at.y * shot_scale, screen.at.w * shot_scale, screen.at.h * shot_scale)
     let (middle_x, middle_y) = (part.x + part.w / 2.0 - at.x, part.y + part.h / 2.0 - at.y)
     if middle_x < 0.0 || middle_y < 0.0 || middle_x >= at.w || middle_y >= at.h { return .None }
     let scale = size.w / at.w
-    let (x, y) = (((part.x - at.x) * scale).floor().max(0.0), ((part.y - at.y) * scale).floor().max(0.0))
+    let (x, y) = (((part.x - at.x) * scale).round().max(0.0), ((part.y - at.y) * scale).round().max(0.0))
     // H.264 wants even sizes.
-    let (right, bottom) = (((part.x + part.w - at.x) * scale).floor().min(size.w), ((part.y + part.h - at.y) * scale).floor().min(size.h))
+    let (right, bottom) = (((part.x + part.w - at.x) * scale).round().min(size.w), ((part.y + part.h - at.y) * scale).round().min(size.h))
     .Some(ui.Rect.new(x, y, ((right - x) / 2.0).floor() * 2.0, ((bottom - y) / 2.0).floor() * 2.0))
 }

@@ -75,7 +75,11 @@ fn open_overlay(frame: ui.Rect) -> ui.Window needs { ui.WindowHost } {
     // Linux compositors place windows themselves, but all of them can make one full screen.
     if std.os.target() is .Linux {
         let window = ui.Window.open(frame.w, frame.h, "Snapfang", .Dark, .Standard {})
+        // Asked for while it is hidden, so that it opens that way. An open window of the same size would have nothing new to
+        // draw, and Plasma waits for that.
+        window.set_visible(false)
         let _ = ui.WindowHost.toggle_fullscreen(window.host_handle())
+        window.set_visible(true)
         return move window
     }
     let window = ui.Window.open(frame.w, frame.h, "Snapfang", .Dark, .FloatingPanel { start_hidden: true, focus: .NonActivating })
@@ -84,10 +88,11 @@ fn open_overlay(frame: ui.Rect) -> ui.Window needs { ui.WindowHost } {
     move window
 }
 
-/// A part of the screen, in the pixels of the picture it was chosen on and in the system's own points.
+/// A part of the screen, in the pixels of the picture it was chosen on, which is `picture_w` wide, and in the system's own points.
 @derive(Copy)
 pub struct Selection {
     pixels: ui.Rect
+    picture_w: f32
     points: ui.Rect
 }
 
@@ -119,5 +124,5 @@ pub fn pick(img: image.Image, display: Option<ui.DisplayMetrics>, mode: Mode) ->
     }
     let .Some(mark) = s.area else { return .None }
     let (area, scale) = (mark.bounds(), points_per_pixel(size, scene.vp(), display))
-    .Some(Selection { pixels: area, points: ui.Rect.new(area.x * scale, area.y * scale, area.w * scale, area.h * scale) })
+    .Some(Selection { pixels: area, picture_w: size.w, points: ui.Rect.new(area.x * scale, area.y * scale, area.w * scale, area.h * scale) })
 }
