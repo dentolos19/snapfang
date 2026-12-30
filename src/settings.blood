@@ -20,8 +20,10 @@ struct Settings {
     is_popup_shown: bool = true
     /// Whether Snapfang starts in the tray when the user signs in.
     is_at_login: bool = false
-    /// Whether `system_keys` take the place of `keys` where there are some.
+    /// Whether `system_keys` take the place of `keys` where there are some, or Snapfang has the keys of GNOME.
     has_system_keys: bool = false
+    /// What the keys of GNOME were before Snapfang took them, in the order of `GNOME_KEYS`.
+    gnome_keys: Vec<str> = []
     /// Whether Snapfang asks the desktop for keys where only that can give them. Off once the user refused.
     has_desktop_keys: bool = true
     /// Whether the desktop has allowed screenshots, where it has to be asked.
@@ -181,6 +183,8 @@ fn settings_panel(s: State, mut v: ui.View<Msg>) {
             toggle(mut v, "Start in the ${tray_name()} when you sign in", s.settings.is_at_login, .Flip(.AtLogin))
             if !system_keys(std.os.target()).is_empty() {
                 toggle(mut v, "Take over Cmd + Shift + 3, 4, and 5 from macOS", s.settings.has_system_keys, .Flip(.SystemKeys))
+            } else if s.is_on_gnome {
+                toggle(mut v, "Take over GNOME's own screenshot keys", s.settings.has_system_keys, .Flip(.SystemKeys))
             }
             v.rect("line", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(HAIRLINE)) }), h: .Fixed { pt: 1.0 } })
             v.row("keys", ui.Box { h: .Fixed { pt: PANEL_ROW }, align: .Center }) { mut v =>

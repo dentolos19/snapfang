@@ -107,6 +107,8 @@ pub struct State {
     has_keys: bool = has_global_keys(std.os.target(), false)
     /// The modes whose hotkey the system gave us.
     hotkeys: Vec<Mode> = []
+    /// Whether GNOME has screenshot keys that Snapfang can take over.
+    is_on_gnome: bool = false
     /// Whether the desktop can give keys instead, and the ones it gave.
     can_ask_keys: bool = false
     desktop_keys: Vec<(Mode, Vec<str>)> = []

@@ -19,14 +19,20 @@ start *args:
 build:
     blood build snapfang.main --release -o snapfang
 
+# Puts the signed macOS app at the path `app`.
+[macos]
+[private]
+bundle app: build certificate
+    mkdir -p {{ app }}/Contents/MacOS {{ app }}/Contents/Resources
+    cp macos/Info.plist {{ app }}/Contents/
+    cp macos/icon.icns {{ app }}/Contents/Resources/
+    install snapfang {{ app }}/Contents/MacOS/snapfang
+    codesign --force --sign {{ identity }} {{ app }}
+
 # Installs the app for the current user.
 [macos]
-install: build certificate
-    mkdir -p /Applications/Snapfang.app/Contents/MacOS /Applications/Snapfang.app/Contents/Resources ~/.local/bin
-    cp macos/Info.plist /Applications/Snapfang.app/Contents/
-    cp macos/icon.icns /Applications/Snapfang.app/Contents/Resources/
-    install snapfang /Applications/Snapfang.app/Contents/MacOS/snapfang
-    codesign --force --sign {{ identity }} /Applications/Snapfang.app
+install: (bundle "/Applications/Snapfang.app")
+    mkdir -p ~/.local/bin
     ln -sf /Applications/Snapfang.app/Contents/MacOS/snapfang ~/.local/bin/snapfang
 
 # Installs the app for the current user.
@@ -54,6 +60,21 @@ certificate:
     # The keychain only reads files with a password. This one is gone in a moment.
     /usr/bin/openssl pkcs12 -export -name Snapfang -inkey "$dir/key" -in "$dir/certificate" -passout pass:snapfang -out "$dir/identity"
     security import "$dir/identity" -f pkcs12 -k ~/Library/Keychains/login.keychain-db -P snapfang -x -T /usr/bin/codesign
+
+# Builds the installers and the archive for this system into `dist/`. The canary build publishes them.
+[macos]
+package: (bundle ".tmp/Snapfang.app")
+    mkdir -p dist
+    ditto -c -k --keepParent .tmp/Snapfang.app dist/snapfang-macos-arm64.zip
+    scripts/package_dmg.sh .tmp/Snapfang.app
+
+[linux]
+package: build
+    mkdir -p dist
+    tar -czf dist/snapfang-linux-x64.tar.gz snapfang
+    scripts/package_deb.sh
+    scripts/package_rpm.sh
+    scripts/package_arch.sh
 
 check:
     blood check && blood lint

@@ -43,6 +43,16 @@ On macOS, Snapfang can also take over the screenshot keys of the system. Turn th
 | `Cmd + Shift + 4` | Capture Region |
 | `Cmd + Shift + 5` | Record Region  |
 
+On GNOME, the same switch hands GNOME's own screenshot keys to Snapfang, whichever they are:
+
+| Key in GNOME                      | Action         |
+| --------------------------------- | -------------- |
+| Take a screenshot interactively   | Capture Region |
+| Take a screenshot                 | Capture Screen |
+| Record a screencast interactively | Record Region  |
+
+These keys also start Snapfang when it is closed, so they stay until you turn the switch off, and then go back to what they were. Turn it off before you remove Snapfang, and off and on again after you move it. The key for a screenshot of a window stays with GNOME.
+
 While you take a page, scroll by less than the height of the area at a time. When Snapfang loses its place, it asks you to scroll back a little. **Auto** scrolls for you and stops at the end of the page. On macOS, first turn on Snapfang in System Settings under Privacy & Security > Accessibility. On Linux, it needs X11 and `xdotool`. Without **Auto**, Scroll needs nothing more than a screenshot does.
 
 In the window, press `S`, `A`, `B`, `P`, `T`, `R`, or `C` for Select, Arrow, Box, Pen, Text, Redact, or Crop. `Cmd + ,` opens the settings and `Cmd + Delete` deletes the open screenshot or recording, with `Ctrl` instead of `Cmd` on Linux. Right-click a screenshot, a recording, a mark, or a capture button to see what you can do with it.
@@ -103,6 +113,16 @@ The [canary release](https://github.com/dentolos19/snapfang/releases/tag/canary)
 The Linux packages need Ubuntu 24.04, Debian 13, or newer. The `.zip` and `.tar.gz` files hold the same app without an installer.
 
 The builds are not signed with a paid certificate, so macOS warns about them. Open the app once, then choose **Open Anyway** in System Settings under Privacy & Security.
+
+### Packaging
+
+Build the installers and the archive for the system you are on into `dist/`.
+
+```sh
+just package
+```
+
+Linux needs `dpkg-deb`, `rpmbuild`, `makepkg`, and `bsdtar`, which the [canary build](.github/workflows/build.yml) installs on Ubuntu.
 
 ### Installation
 

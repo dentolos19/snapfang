@@ -4,9 +4,8 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-# Every branch replaces the same release, so only one build runs at a time.
 concurrency:
-  group: Build-Canary
+  group: Build
   cancel-in-progress: false
 jobs:
   test:
@@ -35,24 +34,9 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get install --yes --no-install-recommends libarchive-tools makepkg pacman-package-manager rpm
 
-      - name: Build App
+      - name: Package App
         shell: bash
-        run: |
-          mkdir dist
-          case "$RUNNER_OS" in
-            macOS)
-              just identity=- install
-              ditto -c -k --keepParent /Applications/Snapfang.app dist/snapfang-macos-arm64.zip
-              scripts/package_dmg.sh /Applications/Snapfang.app
-              ;;
-            Linux)
-              just build
-              tar -czf dist/snapfang-linux-x64.tar.gz snapfang
-              scripts/package_deb.sh
-              scripts/package_rpm.sh
-              scripts/package_arch.sh
-              ;;
-          esac
+        run: just identity=- package
 
       - name: Upload Build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

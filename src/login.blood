@@ -45,6 +45,11 @@ fn login_entry(os: std.os.Os, program: str) -> str {
     "[Desktop Entry]\nType=Application\nName=Snapfang\nExec=\"$path\" $TRAY_COMMAND\n"
 }
 
+/// Where this Snapfang is.
+fn own_path() -> str needs { std.os.Libc } fails { Failed } {
+    try { std.os.self_path()? } catch { std.os.Errno { .. } => fail Failed { message: "Snapfang could not find its own file." } }
+}
+
 /// Makes the system start this Snapfang when the user signs in, or stop doing so.
 fn start_at_login(is_on: bool)
     needs { std.os.Libc, std.sys.Env, std.sys.Fs }
@@ -57,9 +62,7 @@ fn start_at_login(is_on: bool)
         }
         return
     }
-    let program = try { std.os.self_path()? } catch {
-        std.os.Errno { .. } => fail Failed { message: "Snapfang could not find its own file." }
-    }
+    let program = own_path()?
     // macOS runs a downloaded app from a copy that is gone later, until the user moves it.
     if program.contains("/AppTranslocation/") { fail Failed { message: "Move Snapfang to the Applications folder first." } }
     let path = login_file(os)?

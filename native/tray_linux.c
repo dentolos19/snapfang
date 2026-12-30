@@ -339,8 +339,7 @@ int32_t snapfang_tray_poll(void) {
     return code < 0 ? snapfang_portal_poll() : code;
 }
 
-// Keys that work from any app on X11. Loading Xlib by hand and the shape of its types are adapted from SpatterShot,
-// https://github.com/ahmethacibalgil/spattershot, MIT License, Copyright (c) 2026 Ahmet Faruk Hacıbalgil.
+// Keys that work from any app on X11. Xlib is loaded by hand, so its types are declared here.
 typedef struct _XDisplay Display;
 typedef union {
     int type;

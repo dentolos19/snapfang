@@ -1,0 +1,87 @@
+/// The screenshot keys of GNOME. It gives them to no app, but it starts commands with any key that the user chooses, so
+/// that is how Snapfang takes them over. They stay that way until the switch is off, and also start Snapfang.
+namespace snapfang
+
+/// The one that comes with GNOME. Another one in front of it, such as that of Homebrew, writes to a file of its own.
+const GSETTINGS: str = "/usr/bin/gsettings"
+const GNOME_SHELL: str = "org.gnome.shell.keybindings"
+const GNOME_COMMANDS: str = "org.gnome.settings-daemon.plugins.media-keys"
+/// Where Snapfang's own commands are, next to those of the user.
+const GNOME_FOLDER: str = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/snapfang-"
+
+/// The settings that hold the keys, and what Snapfang does instead. Snapfang has nothing like the one for a window.
+const GNOME_KEYS: [(str, Mode); 3] = [("show-screenshot-ui", .Region), ("screenshot", .Screen), ("show-screen-recording-ui", .RecordRegion)]
+
+fn is_gnome() -> bool needs { std.sys.Env, std.sys.Fs } {
+    (std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "").contains("GNOME") && (std.sys.Fs.exists(GSETTINGS) catch { std.sys.IoError { .. } => false })
+}
+
+/// Runs `gsettings` and returns what it says.
+fn gsettings(args: Vec<str>) -> str needs { std.sys.Process } fails { Failed, std.sys.IoError } {
+    let argv: Vec<str> = [GSETTINGS.clone()]
+    for arg in args { argv.push(arg.clone()) }
+    let command = std.sys.argv_command(argv)
+    command.stdout = .Capture
+    let output = std.sys.Process.run_status(command)?
+    if !(output.status is .Code { code: 0 }) { fail Failed { message: "GNOME did not change its keys. ${output.stderr.trim()}" } }
+    output.stdout.trim().clone()
+}
+
+/// The texts in a list as `gsettings` writes it. Neither keys nor paths have quotes in them.
+fn listed(text: str) -> Vec<str> {
+    let parts = text.split("'")
+    [parts[i].clone() for i in 0..parts.len() if i % 2 == 1]
+}
+
+/// A list as `gsettings` reads it.
+fn list_text(all: Vec<str>) -> str {
+    let quoted = [ "'$it'" for it in all ]
+    "@as [${std.text.join(quoted, ", ")}]"
+}
+
+/// Any text as `gsettings` reads it.
+fn quoted_text(text: str) -> str { "\"${text.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
+
+/// The command that starts `mode`, as a shell would read it.
+fn mode_command(program: str, mode: Mode) -> str { "'${program.replace("'", "'\\''")}' ${mode.command()}" }
+
+/// Hands the keys of GNOME to `program`. Returns what they were, in the order of `GNOME_KEYS`.
+fn take_gnome_keys(program: str) -> Vec<str> needs { std.sys.Process } fails { Failed, std.sys.IoError } {
+    let commands = listed(gsettings(["get", GNOME_COMMANDS, "custom-keybindings"])?)
+    // Only when the settings of Snapfang were lost. What GNOME had is lost with them, so it gets its defaults.
+    if commands.any({ it => it.starts_with(GNOME_FOLDER) }) {
+        give_gnome_keys_back([])?
+        commands = commands.filter({ it => !it.starts_with(GNOME_FOLDER) })
+    }
+    let saved: Vec<str> = []
+    for (name, _) in GNOME_KEYS { saved.push(gsettings(["get", GNOME_SHELL, name.clone()])?) }
+    if !saved.any({ it => !listed(it).is_empty() }) { fail Failed { message: "GNOME has no screenshot keys to take over." } }
+    errdefer { let _: Option<()> = try give_gnome_keys_back(saved) }
+    for i in 0..GNOME_KEYS.len() {
+        let (name, mode) = GNOME_KEYS[i]
+        let keys = listed(saved[i])
+        if keys.is_empty() { continue }
+        // GNOME gives a key to the command only once nothing else has it.
+        let _ = gsettings(["set", GNOME_SHELL, name.clone(), "@as []"])?
+        let path = "$GNOME_FOLDER${mode.command()}/"
+        let schema = "$GNOME_COMMANDS.custom-keybinding:$path"
+        // shortcut: a command has one key, add a command for each key if someone has more than one.
+        for (field, value) in [("name", "Snapfang: ${mode.action_name()}"), ("command", mode_command(program, mode)), ("binding", keys[0].clone())] {
+            let _ = gsettings(["set", schema.clone(), field.clone(), quoted_text(value)])?
+        }
+        commands.push(path)
+    }
+    let _ = gsettings(["set", GNOME_COMMANDS, "custom-keybindings", list_text(commands)])?
+    move saved
+}
+
+/// Gives GNOME its keys back as they were `saved`, or its defaults.
+fn give_gnome_keys_back(saved: Vec<str>) needs { std.sys.Process } fails { Failed, std.sys.IoError } {
+    let commands = listed(gsettings(["get", GNOME_COMMANDS, "custom-keybindings"])?)
+    let _ = gsettings(["set", GNOME_COMMANDS, "custom-keybindings", list_text(commands.filter({ it => !it.starts_with(GNOME_FOLDER) }))])?
+    for i in 0..GNOME_KEYS.len() {
+        let (name, mode) = GNOME_KEYS[i]
+        let _ = gsettings(["reset-recursively", "$GNOME_COMMANDS.custom-keybinding:$GNOME_FOLDER${mode.command()}/"])?
+        let _ = if i < saved.len() { gsettings(["set", GNOME_SHELL, name.clone(), saved[i].clone()])? } else { gsettings(["reset", GNOME_SHELL, name.clone()])? }
+    }
+}

@@ -1,7 +1,4 @@
 /// Takes a page that is taller than the display: joins what shows in one area while the user or Snapfang scrolls it.
-/// Looking again after each turn of the wheel, and ending after a few frames without news, follow SpatterShot's
-/// `app/scroll_session.blood`, https://github.com/ahmethacibalgil/spattershot, MIT License,
-/// Copyright (c) 2026 Ahmet Faruk Hacıbalgil.
 namespace snapfang
 
 const SCROLL_WIDTH: f32 = 400.0

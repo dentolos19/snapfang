@@ -457,6 +457,7 @@ fn run(start: Option<Request>)
     needs { TraySys, std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WaylandHost, ui.WindowHost }
 {
     let s = State { is_visible: start is .Some(.Show), settings: load_settings() }
+    s.is_on_gnome = is_gnome()
     s.has_keys = has_global_keys(std.os.target(), TraySys.has_x11_keys() != 0)
     if !s.is_visible { s.request = start }
     let window = ui.Window.open(1080.0, 740.0, "Snapfang", .Dark, .Standard {
@@ -476,7 +477,7 @@ fn run(start: Option<Request>)
         // Without a tray, nothing else would lead to the window.
         if has_tray() { retreat(mut window, mut s) } else if s.request is .None { show(mut window, mut scene, mut s) }
     }
-    let is_at_login = s.settings.is_at_login
+    let (is_at_login, has_gnome_keys) = (s.settings.is_at_login, s.settings.has_system_keys)
     let (held, still) = (0.0f32, std.time.Timer.start())
     let is_asked = s.has_keys
     loop {
@@ -501,6 +502,14 @@ fn run(start: Option<Request>)
                     start_at_login(is_wanted)?
                     is_at_login = is_wanted
                     s.settings.is_at_login = is_wanted
+                }
+                if s.is_on_gnome && s.settings.has_system_keys != has_gnome_keys {
+                    let is_wanted = s.settings.has_system_keys
+                    s.settings.has_system_keys = has_gnome_keys
+                    s.notice = ""
+                    if is_wanted { s.settings.gnome_keys = take_gnome_keys(own_path()?)? } else { give_gnome_keys_back(s.settings.gnome_keys)? }
+                    has_gnome_keys = is_wanted
+                    s.settings.has_system_keys = is_wanted
                 }
                 save_settings(s.settings)?
             } catch {

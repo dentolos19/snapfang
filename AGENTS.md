@@ -7,6 +7,7 @@ Snapfang is a desktop app for screenshots, annotation, and screen recording on m
 - `just check`: Type check and lint. Blood has no formatter yet.
 - `just test`: Run every test. They draw without a visible window and never capture the screen.
 - `just install`: Build the app and install it for the current user.
+- `just package`: Build the installers and the archive for the current system into `dist/`. The `Canary Build` workflow runs it on each system and publishes the files.
 - `blood guide`: Show the language's syntax and laws. `blood guide std` lists the standard library, and `blood guide list` lists every topic.
 
 ## Rules

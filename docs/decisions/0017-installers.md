@@ -9,15 +9,13 @@ The canary release only had archives. Users had to find a place for the app them
 
 ## Decision
 
-Build what each system expects, with its own tools, from the scripts in `scripts/package_*` and the files in `packaging/`. The archives stay as the version that needs no installation.
+Build what each system expects, with its own tools, from the scripts in `scripts/package_*` and the files in `packaging/`. `just package` builds all of them for the current system. The archives stay as the version that needs no installation.
 
 - **macOS**: A disk image with the app and a link to Applications, made with `hdiutil`.
 - **Windows**: An Inno Setup installer, which the build machine already has. It installs for the current user, so it needs no administrator, and offers to install for everyone. MSIX was ruled out because Windows only installs it with a trusted certificate.
 - **Linux**: `.deb`, `.rpm`, and Arch Linux packages, made with `dpkg-deb`, `rpmbuild`, and `makepkg`. Ubuntu has all three, so no other system or container is needed. They share one list of files in `packaging/linux/common.sh`. Flatpak and AppImage were left out, because Snapfang starts the capture tools of the system.
 
 The version comes from `package.blood`. The Linux packages add the number of the workflow run, so package managers see that a canary build is newer.
-
-The setup follows [SpatterShot](https://github.com/ahmethacibalgil/spattershot), whose license is in `packaging/NOTICE`.
 
 ## Consequences
 

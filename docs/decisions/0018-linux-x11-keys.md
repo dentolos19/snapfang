@@ -1,6 +1,6 @@
 # 0018. Keys on Linux with X11
 
-- Status: Accepted, with the commands on Wayland superseded by 0021
+- Status: Accepted, with the commands on Wayland superseded by 0021, and the missing switch by 0023 on GNOME
 - Date: 2026-12-30
 
 ## Context
@@ -16,8 +16,6 @@ Take the user's own keys of 0006 with `XGrabKey` in `native/tray_linux.c`, and k
 - **Conflicts**: X11 reports a key that another app has as an error some time after the request. Snapfang waits for it after each key, gives back what it got of that key, and shows that it is taken.
 - **Locks**: X11 treats Caps Lock and Num Lock as part of the keys, so each key is taken four times.
 - **Waiting**: A thread sleeps until a key arrives and hands its code to `TraySys.poll`, like the hook of 0012. A key that is held repeats on X11 and only counts once, or it would stop the recording it has just started.
-
-Loading the library by hand is adapted from [SpatterShot](https://github.com/ahmethacibalgil/spattershot), which has the MIT License.
 
 ## Consequences
 

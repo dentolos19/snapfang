@@ -18,8 +18,6 @@ Add Scroll as a fifth action. The user drags over the area once, as for a region
 
 Reading the scroll position of the app through Accessibility was the alternative to comparing pixels. It would need the permission every time, and many apps do not report it.
 
-Ending after a few frames without news, and moving the pointer there and back in one step on Windows, are adapted from [SpatterShot](https://github.com/ahmethacibalgil/spattershot), which has the MIT License.
-
 ## Consequences
 
 - Escape does nothing in other apps while a page is scrolled.

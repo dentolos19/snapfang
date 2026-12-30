@@ -30,7 +30,7 @@ People who explain things with pictures and short videos, and who switch between
 - Linux cannot hide a window from recorders. The controls appear there only when they fit outside the recorded region, and otherwise the tray stops the recording.
 - A scrolled page goes straight down and is at most 16,384 pixels high. Pages with videos or other moving parts may not join.
 - Snapfang scrolls by itself on macOS with the Accessibility permission, and on Linux with X11 and `xdotool`. Elsewhere only the user scrolls.
-- On Linux with X11, the keys work like on macOS. With Wayland, the desktop asks the user about them and is where they change. Desktops without a portal for keys leave them to the system settings.
+- On Linux with X11, the keys work like on macOS. With Wayland, the desktop asks the user about them and is where they change. Desktops without a portal for keys leave them to the system settings. Only GNOME has screenshot keys that Snapfang can take over.
 
 ### Out of Scope
 

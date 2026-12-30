@@ -88,3 +88,26 @@ test "the file of a screenshot is found in the desktop's answer" {
     assert portal_file(std.bytes.of_str("file:///home/me/Pictures/Screenshot%20%281%29.png")) == .Some("/home/me/Pictures/Screenshot (1).png")
     assert portal_file(std.bytes.of_str("https://example.com/a.png")) is .None && portal_file(std.bytes.of_str("")) is .None
 }
+
+test "the keys of GNOME are read and written as gsettings does" {
+    assert listed("['Print']") == ["Print"] && listed("['<Shift>Print', 'F5']") == ["<Shift>Print", "F5"] && listed("@as []").is_empty()
+    assert list_text(["/a/", "/b/"]) == "@as ['/a/', '/b/']" && list_text([]) == "@as []"
+    assert quoted_text(mode_command("/home/o'neil/snapfang", .RecordRegion)) == "\"'/home/o'\\\\''neil/snapfang' record-region\""
+}
+
+test "only GNOME offers the switch for its keys" {
+    provide { ui.WindowHost } {
+        for is_on_gnome in [true, false] {
+            if !(std.os.target() is .Linux) { return }
+            let s = State { is_on_gnome, is_configuring: true }
+            let window = ui.Window.open(1080.0, 740.0, "", .Dark, ui.SurfaceMode.Headless {})
+            let scene = ui.Scene.new<Msg>(1080.0, 740.0)
+            frame(mut scene, mut window, s)
+            // The fourth row of eleven, and the line above the keys where there are only ten.
+            let top = BAR_HEIGHT + 1.0 + (740.0 - BAR_HEIGHT - 1.0 - PANEL_ROW * 11.0 - 27.0) / 2.0 + 13.0
+            click(mut scene, mut window, mut s, 760.0, top + PANEL_ROW * 4.5, .Left)
+            assert s.settings.has_system_keys == is_on_gnome
+            window.close()
+        }
+    }
+}

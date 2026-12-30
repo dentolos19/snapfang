@@ -1,6 +1,6 @@
 # 0012. Taking Over the Keys of the System
 
-- Status: Accepted
+- Status: Accepted, with Linux superseded by 0023 on GNOME
 - Date: 2026-12-30
 
 ## Context
