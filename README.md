@@ -46,7 +46,7 @@ In the window, press `S`, `A`, `B`, `P`, `T`, `R`, or `C` for Select, Arrow, Box
 - [Blood](https://github.com/anomalyco/blood) and a C compiler, and on Windows exactly Blood 0.0.26
 - [just](https://just.systems)
 - **macOS**: Screen Recording permission for the app or terminal that starts Snapfang
-- **Windows**: FFmpeg 6 or newer, for recording and trimming
+- **Windows**: FFmpeg 6 or newer, for recording and trimming, and [Git](https://git-scm.com) with its `sh` on `PATH`, for `just`
 - **Linux, Screenshots**: `spectacle`, `gnome-screenshot`, `grim`, or `maim`
 - **Linux, Recording**: `gpu-screen-recorder`, `wf-recorder` (Wayland), or `ffmpeg` (X11)
 - **Linux, Trimming**: `ffmpeg`
