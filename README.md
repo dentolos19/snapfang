@@ -110,15 +110,21 @@ The Linux packages need Ubuntu 24.04, Debian 13, or newer. The `.zip` and `.tar.
 
 The builds are not signed with paid certificates, so macOS and Windows warn about them. On macOS, open the app once, then choose **Open Anyway** in System Settings under Privacy & Security. On Windows, choose **More info**, then **Run anyway**.
 
-### Installation on macOS
+### Installation
 
-Build the app and install it into `/Applications` and the `snapfang` command into `~/.local/bin`. Run it again to update.
+Build the app and install it for the current user. To update, quit Snapfang and run it again.
 
 ```sh
-just install-app
+just install
 ```
 
-The first run creates a certificate in your login keychain that signs the app, so macOS keeps the Screen Recording permission after an update. If Snapfang is on in the settings but still cannot capture, run `tccutil reset ScreenCapture me.dennise.snapfang` and give the permission again.
+| System  | App                                | Command                 |
+| ------- | ---------------------------------- | ----------------------- |
+| macOS   | `/Applications/Snapfang.app`       | `~/.local/bin/snapfang` |
+| Windows | `%LOCALAPPDATA%\Programs\Snapfang` | None                    |
+| Linux   | `~/.local/bin/snapfang`            | `~/.local/bin/snapfang` |
+
+On macOS, the first run creates a certificate in your login keychain that signs the app, so macOS keeps the Screen Recording permission after an update. If Snapfang is on in the settings but still cannot capture, run `tccutil reset ScreenCapture me.dennise.snapfang` and give the permission again.
 
 ## Documentation
 

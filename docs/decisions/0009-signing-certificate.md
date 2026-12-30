@@ -9,7 +9,7 @@ macOS ties the Screen Recording permission to the signature of an app. Without a
 
 ## Decision
 
-`just install-app` signs with a certificate that `just certificate` creates once, on the computer that builds the app. macOS then knows the app by its identifier and this certificate, which stay the same between builds.
+`just install` signs with a certificate that `just certificate` creates once, on the computer that builds the app. macOS then knows the app by its identifier and this certificate, which stay the same between builds.
 
 The certificate does not have to be trusted, because macOS only compares it. Its key stays in the login keychain, cannot be exported, and is never in the repository. An Apple certificate was ruled out for now, because it costs money each year and is only needed to give the app to other people.
 

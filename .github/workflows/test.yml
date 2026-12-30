@@ -38,9 +38,13 @@ jobs:
         if: runner.os == 'Windows'
         run: choco install ffmpeg --yes --no-progress
 
+      - name: Install App
+        if: runner.os == 'Windows'
+        run: just install
+
       - name: Test App
         if: runner.os == 'Windows'
-        run: just test-app
+        run: pwsh -File tests/windows.ps1
 
       - name: Upload Results
         if: always() && runner.os == 'Windows'

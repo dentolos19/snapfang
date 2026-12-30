@@ -16,4 +16,4 @@ Before a recording, the app asks Windows for the same device and video support a
 ## Consequences
 
 - Every display can be recorded, with fewer frames where only `gdigrab` works.
-- GitHub's machines have no graphics card, so `just test-app` covers `gdigrab` and not `ddagrab`.
+- GitHub's machines have no graphics card, so `tests/windows.ps1` covers `gdigrab` and not `ddagrab`.

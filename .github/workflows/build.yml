@@ -41,7 +41,7 @@ jobs:
           mkdir dist
           case "$RUNNER_OS" in
             macOS)
-              just identity=- install-app
+              just identity=- install
               ditto -c -k --keepParent /Applications/Snapfang.app dist/snapfang-macos-arm64.zip
               scripts/package_dmg.sh /Applications/Snapfang.app
               ;;

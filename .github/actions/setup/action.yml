@@ -37,4 +37,4 @@ runs:
 
     - name: Install Dependencies
       shell: bash
-      run: just install
+      run: just setup

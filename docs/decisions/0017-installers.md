@@ -22,7 +22,7 @@ The setup follows [SpatterShot](https://github.com/ahmethacibalgil/spattershot),
 ## Consequences
 
 - Without a paid Apple Developer ID and a Windows certificate, Gatekeeper and SmartScreen still warn about downloaded builds. Installers do not change that.
-- The disk image holds an app without a certificate, so macOS asks for the Screen Recording permission again after an update. `just install-app` avoids this, see [0009](0009-signing-certificate.md).
+- The disk image holds an app without a certificate, so macOS asks for the Screen Recording permission again after an update. `just install` avoids this, see [0009](0009-signing-certificate.md).
 - The Windows installer and uninstaller ask the user to quit Snapfang first, because closing the window keeps it in the tray. They find it by the window class `SnapfangTray` in `native/tray_win.c`, so both have to change together.
 - The Windows uninstaller also removes the entry for starting at sign-in. On macOS and Linux that entry stays behind, see [0011](0011-starting-at-sign-in.md).
 - A new library in the Linux build has to be added to `scripts/package_deb.sh` and `packaging/linux/PKGBUILD`. RPM finds it by itself.

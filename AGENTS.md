@@ -6,7 +6,8 @@ Snapfang is a desktop app for screenshots, annotation, and screen recording on m
 
 - `just check`: Type check and lint. Blood has no formatter yet.
 - `just test`: Run every test. They draw without a visible window and never capture the screen.
-- `just test-app`: Use the built app on Windows with real keys and a real mouse. It only runs on a build machine, and GitHub runs it with the other checks on every pull request and canary build. Its pictures and videos are in the `windows-app` artifact of the run.
+- `just install`: Build the app and install it for the current user.
+- `tests/windows.ps1`: Uses the built app on Windows with real keys and a real mouse. It only runs on a build machine, and GitHub runs it with the other checks on every pull request and canary build. Its pictures and videos are in the `windows-app` artifact of the run.
 - `blood guide`: Show the language's syntax and laws. `blood guide std` lists the standard library, and `blood guide list` lists every topic.
 
 ## Rules

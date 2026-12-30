@@ -26,4 +26,4 @@ The N editions of Windows and Windows Server come without Media Foundation. The 
 - A crash loses the recording, because its index is written at the end. FFmpeg ran on its own and finished the file.
 - Regions smaller than 48 pixels are recorded at 48, the least that the encoder takes.
 - Displays wider than 4096 pixels need a graphics card that encodes HEVC, and the HEVC extension of Windows to play.
-- `just test-app` adds Media Foundation to GitHub's servers and hides FFmpeg from Snapfang. Those machines have no graphics card, so it does not cover the encoder of one.
+- `tests/windows.ps1` adds Media Foundation to GitHub's servers and hides FFmpeg from Snapfang. Those machines have no graphics card, so it does not cover the encoder of one.
