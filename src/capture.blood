@@ -71,8 +71,13 @@ pub fn display_area(display: Option<ui.DisplayMetrics>) -> ui.Rect
     let frame = at.frame_rect()
     if at.is_primary() { return mac_area(frame, frame.h) }
     let script = r#"ObjC.import("AppKit"); $.NSScreen.screens.js[0].frame.size.height"#
-    let output = std.sys.Process.run_status(std.sys.argv_command(["/usr/bin/osascript", "-l", "JavaScript", "-e", script]))?
-    let main_height = std.num.parse_f64(output.stdout.trim()) ?? frame.h.to_f64()
+    let command = std.sys.argv_command(["/usr/bin/osascript", "-l", "JavaScript", "-e", script])
+    // Dropped otherwise.
+    command.stdout = .Capture
+    let output = std.sys.Process.run_status(command)?
+    let main_height = std.num.parse_f64(output.stdout.trim()) catch {
+        std.Malformed => fail Failed { message: "The main display could not be measured. ${output.stderr.trim()}" }
+    }
     mac_area(frame, main_height.to_f32())
 }
 
