@@ -9,7 +9,7 @@
 
 ## Decision
 
-Before a recording, the app asks Windows for the same device as FFmpeg and looks for the display on the first card. When either is missing, it records with `gdigrab` instead, which FFmpeg also has.
+Before a recording, the app asks Windows for the same device and video support as FFmpeg and looks for the display on the first card. When either is missing, it records with `gdigrab` instead, which FFmpeg also has.
 
 `ddagrab` stays the first choice, because `gdigrab` copies the screen with the processor and can miss frames at 60 frames per second.
 
