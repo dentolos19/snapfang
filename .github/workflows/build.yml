@@ -37,7 +37,7 @@ jobs:
           mkdir dist
           case "$RUNNER_OS" in
             macOS)
-              just install-app
+              just identity=- install-app
               ditto -c -k --keepParent /Applications/Snapfang.app dist/snapfang-macos-arm64.zip
               ;;
             Linux)

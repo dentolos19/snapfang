@@ -89,7 +89,7 @@ Install the app into `/Applications` and the `snapfang` command into `~/.local/b
 just install-app
 ```
 
-The app is not signed with an Apple certificate, so macOS may ask for the Screen Recording permission again after an update.
+The first run creates a certificate in your login keychain that signs the app, so macOS keeps the Screen Recording permission after an update. If Snapfang is on in the settings but still cannot capture, run `tccutil reset ScreenCapture me.dennise.snapfang` and give the permission again.
 
 ## Documentation
 
