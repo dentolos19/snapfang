@@ -351,6 +351,19 @@ int32_t snapfang_output_at(int32_t x, int32_t y) {
     return -1;
 }
 
+float snapfang_main_display_height(void) { return 0.0f; }
+
+// src/capture.blood runs a tool instead.
+int32_t snapfang_capture_take(int32_t x, int32_t y, int32_t w, int32_t h, int32_t exclude_self, int32_t *out_w, int32_t *out_h) {
+    (void)x, (void)y, (void)w, (void)h, (void)exclude_self, (void)out_w, (void)out_h;
+    return 0;
+}
+
+int32_t snapfang_capture_copy(uint8_t *rgba, size_t rgba_len) {
+    (void)rgba, (void)rgba_len;
+    return 0;
+}
+
 // src/output.blood runs `gio` instead.
 int32_t snapfang_trash(const uint8_t *path, size_t path_len) {
     (void)path, (void)path_len;

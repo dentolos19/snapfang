@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <QuartzCore/QuartzCore.h>
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include "tray.h"
 
 #define PORT_NAME CFSTR("me.dennise.snapfang.tray")
@@ -9,11 +10,26 @@ static int32_t chosen = -1;
 static NSStatusItem *item;
 static NSString *shown_menu;
 
+// Ends the wait for the next event, so that the code is polled at once.
+static void wake_app(void) {
+    [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                        location:NSZeroPoint
+                                   modifierFlags:0
+                                       timestamp:0
+                                    windowNumber:0
+                                         context:nil
+                                         subtype:0
+                                           data1:0
+                                           data2:0]
+             atStart:YES];
+}
+
 @interface SnapfangTray : NSObject
 @end
 @implementation SnapfangTray
 - (void)choose:(NSMenuItem *)sender {
     chosen = (int32_t)sender.tag;
+    wake_app();
 }
 @end
 static SnapfangTray *target;
@@ -21,6 +37,7 @@ static SnapfangTray *target;
 static CFDataRef receive(CFMessagePortRef port, SInt32 code, CFDataRef data, void *info) {
     (void)port, (void)data, (void)info;
     chosen = code;
+    wake_app();
     return NULL;
 }
 
@@ -123,6 +140,143 @@ int32_t snapfang_output_at(int32_t x, int32_t y) {
     return -1;
 }
 
+float snapfang_main_display_height(void) {
+    @autoreleasepool {
+        return NSScreen.screens.count > 0 ? (float)NSScreen.screens.firstObject.frame.size.height : 0.0f;
+    }
+}
+
+static CGImageRef captured_image;
+
+static bool wait_for(dispatch_semaphore_t done) {
+    return dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0;
+}
+
+API_AVAILABLE(macos(14.0))
+static SCDisplay *display_at(NSArray<SCDisplay *> *displays, CGRect area) {
+    for (SCDisplay *display in displays) {
+        CGRect frame = display.frame;
+        if (fabs(frame.origin.x - area.origin.x) <= 2 && fabs(frame.origin.y - area.origin.y) <= 2
+            && fabs(frame.size.width - area.size.width) <= 2 && fabs(frame.size.height - area.size.height) <= 2) return display;
+    }
+    for (SCDisplay *display in displays) {
+        if (CGRectContainsPoint(display.frame, CGPointMake(CGRectGetMidX(area), CGRectGetMidY(area)))) return display;
+    }
+    return displays.firstObject;
+}
+
+int32_t snapfang_capture_take(int32_t x, int32_t y, int32_t w, int32_t h, int32_t exclude_self, int32_t *out_w, int32_t *out_h) {
+    CGImageRelease(captured_image);
+    captured_image = NULL;
+    if (@available(macOS 14.0, *)) {
+        @autoreleasepool {
+            // Both answers come on another thread, so waiting here blocks nothing they need.
+            dispatch_semaphore_t done = dispatch_semaphore_create(0);
+            __block SCShareableContent *content;
+            [SCShareableContent getShareableContentExcludingDesktopWindows:NO
+                                                       onScreenWindowsOnly:YES
+                                                         completionHandler:^(SCShareableContent *found, NSError *error) {
+                if (!error) content = found;
+                dispatch_semaphore_signal(done);
+            }];
+            // Also ends here when the user has not allowed screen recording.
+            if (!wait_for(done) || !content) return -1;
+            SCDisplay *display = display_at(content.displays, CGRectMake(x, y, w, h));
+            if (!display) return -1;
+
+            double scale = 1.0;
+            for (NSScreen *screen in NSScreen.screens) {
+                if (((NSNumber *)screen.deviceDescription[@"NSScreenNumber"]).unsignedIntValue == display.displayID) scale = screen.backingScaleFactor;
+            }
+            NSMutableArray<SCRunningApplication *> *excluded = [NSMutableArray new];
+            for (SCRunningApplication *app in content.applications) {
+                if (exclude_self && app.processID == getpid()) [excluded addObject:app];
+            }
+            SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingApplications:excluded exceptingWindows:@[]];
+            SCStreamConfiguration *config = [SCStreamConfiguration new];
+            config.width = (size_t)llround((double)display.width * scale);
+            config.height = (size_t)llround((double)display.height * scale);
+            config.showsCursor = NO;
+            config.pixelFormat = kCVPixelFormatType_32BGRA;
+            config.colorSpaceName = kCGColorSpaceSRGB;
+            config.scalesToFit = NO;
+
+            dispatch_semaphore_t taken = dispatch_semaphore_create(0);
+            // An object, so that a picture that comes after the wait is still released.
+            __block id picture;
+            [SCScreenshotManager captureImageWithFilter:filter
+                                          configuration:config
+                                      completionHandler:^(CGImageRef image, NSError *error) {
+                if (!error) picture = (__bridge id)image;
+                dispatch_semaphore_signal(taken);
+            }];
+            if (!wait_for(taken) || !picture) return -1;
+            captured_image = (CGImageRef)CFBridgingRetain(picture);
+            *out_w = (int32_t)CGImageGetWidth(captured_image);
+            *out_h = (int32_t)CGImageGetHeight(captured_image);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Turns rows of BGRA into RGBA without gaps, and leaves nothing see-through.
+static void copy_bgra(uint8_t *rgba, const uint8_t *base, size_t stride, size_t w, size_t h) {
+    for (size_t y = 0; y < h; y++) {
+        const uint32_t *from = (const uint32_t *)(base + y * stride);
+        uint32_t *to = (uint32_t *)(rgba + y * w * 4);
+        for (size_t x = 0; x < w; x++) to[x] = 0xff000000u | (from[x] & 0xff00u) | (from[x] & 0xffu) << 16 | (from[x] >> 16 & 0xffu);
+    }
+}
+
+static bool is_srgb_bgra(CGImageRef image) {
+    CGBitmapInfo info = CGImageGetBitmapInfo(image);
+    CGImageAlphaInfo alpha = CGImageGetAlphaInfo(image);
+    if (CGImageGetBitsPerComponent(image) != 8 || CGImageGetBitsPerPixel(image) != 32) return false;
+    if ((info & kCGBitmapByteOrderMask) != kCGBitmapByteOrder32Little) return false;
+    if (alpha != kCGImageAlphaPremultipliedFirst && alpha != kCGImageAlphaNoneSkipFirst && alpha != kCGImageAlphaFirst) return false;
+    CGColorSpaceRef space = CGImageGetColorSpace(image);
+    CFStringRef name = space ? CGColorSpaceCopyName(space) : NULL;
+    bool is_srgb = name && CFEqual(name, kCGColorSpaceSRGB);
+    if (name) CFRelease(name);
+    return is_srgb;
+}
+
+// Lets the system convert any other format and color space.
+static bool draw_image(uint8_t *rgba, CGImageRef image, size_t w, size_t h) {
+    CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef canvas = CGBitmapContextCreate(rgba, w, h, 8, w * 4, srgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(srgb);
+    if (!canvas) return false;
+    CGRect all = CGRectMake(0, 0, (CGFloat)w, (CGFloat)h);
+    // On white nothing stays see-through.
+    CGContextSetRGBFillColor(canvas, 1, 1, 1, 1);
+    CGContextFillRect(canvas, all);
+    CGContextDrawImage(canvas, all, image);
+    CGContextRelease(canvas);
+    return true;
+}
+
+int32_t snapfang_capture_copy(uint8_t *rgba, size_t rgba_len) {
+    CGImageRef image = captured_image;
+    captured_image = NULL;
+    if (!image) return 0;
+    size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image), stride = CGImageGetBytesPerRow(image);
+    bool is_copied = false;
+    if (rgba && rgba_len > 0 && rgba_len == w * h * 4) {
+        CFDataRef data = is_srgb_bgra(image) ? CGDataProviderCopyData(CGImageGetDataProvider(image)) : NULL;
+        if (data && (size_t)CFDataGetLength(data) >= stride * (h - 1) + w * 4) {
+            copy_bgra(rgba, CFDataGetBytePtr(data), stride, w, h);
+            is_copied = true;
+        } else {
+            is_copied = draw_image(rgba, image, w, h);
+        }
+        if (data) CFRelease(data);
+    }
+    CGImageRelease(image);
+    return is_copied;
+}
+
 int32_t snapfang_trash(const uint8_t *path, size_t path_len) {
     @autoreleasepool {
         NSURL *file = [NSURL fileURLWithPath:text(path, path_len)];
@@ -218,12 +372,7 @@ int32_t snapfang_video_frame(uint8_t *rgba, size_t rgba_len, double *at) {
         const uint8_t *base = CVPixelBufferGetBaseAddress(picture);
         size_t w = CVPixelBufferGetWidth(picture), h = CVPixelBufferGetHeight(picture), stride = CVPixelBufferGetBytesPerRow(picture);
         bool fits = base && w * h * 4 == rgba_len;
-        for (size_t y = 0; fits && y < h; y++) {
-            const uint32_t *from = (const uint32_t *)(base + y * stride);
-            uint32_t *to = (uint32_t *)(rgba + y * w * 4);
-            // Swaps blue and red, and leaves nothing see-through.
-            for (size_t x = 0; x < w; x++) to[x] = 0xff000000u | (from[x] & 0xff00u) | (from[x] & 0xffu) << 16 | (from[x] >> 16 & 0xffu);
-        }
+        if (fits) copy_bgra(rgba, base, stride, w, h);
         CVPixelBufferUnlockBaseAddress(picture, kCVPixelBufferLock_ReadOnly);
         CVPixelBufferRelease(picture);
         return fits ? 1 : -2;

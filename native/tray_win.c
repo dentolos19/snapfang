@@ -168,6 +168,72 @@ int32_t snapfang_output_at(int32_t x, int32_t y) {
     return found;
 }
 
+float snapfang_main_display_height(void) { return 0.0f; }
+
+static uint8_t *captured_rgba;
+static size_t captured_len;
+
+static void forget_capture(void) {
+    free(captured_rgba);
+    captured_rgba = NULL, captured_len = 0;
+}
+
+// Reads an area of the desktop, in pixels, as opaque RGBA.
+static uint8_t *read_desktop(RECT area) {
+    int w = area.right - area.left, h = area.bottom - area.top;
+    if (w <= 0 || h <= 0) return NULL;
+    size_t count = (size_t)w * (size_t)h;
+    uint32_t *pixels = malloc(count * 4);
+    HDC desktop = GetDC(NULL);
+    HDC canvas = desktop ? CreateCompatibleDC(desktop) : NULL;
+    HBITMAP bitmap = desktop ? CreateCompatibleBitmap(desktop, w, h) : NULL;
+    bool is_read = false;
+    if (pixels && canvas && bitmap) {
+        HGDIOBJ old = SelectObject(canvas, bitmap);
+        is_read = old && BitBlt(canvas, 0, 0, w, h, desktop, area.left, area.top, SRCCOPY | CAPTUREBLT);
+        // GetDIBits refuses a bitmap that is still selected.
+        if (old) SelectObject(canvas, old);
+        // A negative height puts the top row first.
+        BITMAPINFO about = {.bmiHeader = {.biSize = sizeof(BITMAPINFOHEADER), .biWidth = w, .biHeight = -h, .biPlanes = 1, .biBitCount = 32, .biCompression = BI_RGB}};
+        is_read = is_read && GetDIBits(canvas, bitmap, 0, (UINT)h, pixels, &about, DIB_RGB_COLORS) == h;
+    }
+    if (bitmap) DeleteObject(bitmap);
+    if (canvas) DeleteDC(canvas);
+    if (desktop) ReleaseDC(NULL, desktop);
+    if (!is_read) {
+        free(pixels);
+        return NULL;
+    }
+    // Swaps blue and red, and leaves nothing see-through.
+    for (size_t i = 0; i < count; i++) pixels[i] = 0xff000000u | (pixels[i] & 0xff00u) | (pixels[i] & 0xffu) << 16 | (pixels[i] >> 16 & 0xffu);
+    return (uint8_t *)pixels;
+}
+
+int32_t snapfang_capture_take(int32_t x, int32_t y, int32_t w, int32_t h, int32_t exclude_self, int32_t *out_w, int32_t *out_h) {
+    (void)x, (void)y, (void)w, (void)h, (void)exclude_self;
+    forget_capture();
+    // Per monitor, version 2. Without it Windows hands back a scaled picture. Older ones do not have the function.
+    typedef HANDLE(WINAPI *SetAwareness)(HANDLE);
+    SetAwareness set_awareness = (SetAwareness)(void *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetThreadDpiAwarenessContext");
+    HANDLE old = set_awareness ? set_awareness((HANDLE)(INT_PTR)-4) : NULL;
+    POINT at;
+    MONITORINFO info = {.cbSize = sizeof(info)};
+    if (GetCursorPos(&at) && GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &info)) captured_rgba = read_desktop(info.rcMonitor);
+    if (old) set_awareness(old);
+    if (!captured_rgba) return 0;
+    *out_w = info.rcMonitor.right - info.rcMonitor.left;
+    *out_h = info.rcMonitor.bottom - info.rcMonitor.top;
+    captured_len = (size_t)*out_w * (size_t)*out_h * 4;
+    return 1;
+}
+
+int32_t snapfang_capture_copy(uint8_t *rgba, size_t rgba_len) {
+    bool fits = captured_rgba && rgba && rgba_len == captured_len;
+    if (fits) memcpy(rgba, captured_rgba, rgba_len);
+    forget_capture();
+    return fits;
+}
+
 int32_t snapfang_trash(const uint8_t *path, size_t path_len) {
     // The shell reads a list of paths that ends in an empty one, and takes only backslashes.
     wchar_t files[MAX_PATH + 1] = {0};

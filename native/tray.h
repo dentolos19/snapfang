@@ -1,4 +1,4 @@
-// The system tray, the one running Snapfang that owns it, and the Trash. Blood has none of them.
+// The system tray, the one running Snapfang that owns it, screenshots, and the Trash. Blood has none of them.
 // src/tray.blood declares these functions and decides what the codes mean.
 #pragma once
 #include <stddef.h>
@@ -16,6 +16,14 @@ void snapfang_tray_set(const uint8_t *menu, size_t menu_len, const uint8_t *titl
 int32_t snapfang_tray_poll(void);
 // The number FFmpeg gives the display at a point on Windows, or -1.
 int32_t snapfang_output_at(int32_t x, int32_t y);
+// How high the main display of macOS is in points, or 0 when that is unknown.
+float snapfang_main_display_height(void);
+// Captures a whole display and keeps the picture for `snapfang_capture_copy`. macOS takes the display at the area, in
+// points from the top left of the main one, and can leave out Snapfang's own windows. Windows takes the display of the
+// pointer. Returns 1 with the size in pixels, 0 when the system's tool has to do it, and -1 when the capture failed.
+int32_t snapfang_capture_take(int32_t x, int32_t y, int32_t w, int32_t h, int32_t exclude_self, int32_t *out_w, int32_t *out_h);
+// Writes the kept picture to `rgba` and forgets it, even when it does not fit. Returns 0 when nothing was written.
+int32_t snapfang_capture_copy(uint8_t *rgba, size_t rgba_len);
 // Moves a file to the Trash of macOS or the Recycle Bin of Windows. Returns 0 when it stays where it is.
 int32_t snapfang_trash(const uint8_t *path, size_t path_len);
 // Puts a PNG on the clipboard of macOS or Windows. Returns 0 when that fails.
