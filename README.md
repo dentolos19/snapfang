@@ -79,7 +79,7 @@ In the window, press `S`, `A`, `B`, `P`, `T`, `R`, or `C` for Select, Arrow, Box
 
 The [canary release](https://github.com/dentolos19/snapfang/releases/tag/canary) has the latest build for macOS on Apple silicon, and for Windows and Linux on x64. Run the `Canary Build` workflow to replace it.
 
-The builds are not signed. On macOS, open the app once, then choose **Open Anyway** in System Settings under Privacy & Security. On Windows, choose **More info**, then **Run anyway**.
+The builds are not signed. On macOS, open the app once, then choose **Open Anyway** in System Settings under Privacy & Security. On Windows, unpack both files into one folder, open `snapfang.exe`, choose **More info**, then **Run anyway**.
 
 ### Installation on macOS
 

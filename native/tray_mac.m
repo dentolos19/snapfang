@@ -135,3 +135,5 @@ int32_t snapfang_copy_png(const uint8_t *png, size_t png_len) {
         return [board setData:[NSData dataWithBytes:png length:png_len] forType:NSPasteboardTypePNG];
     }
 }
+
+void snapfang_open_terminal(void) {}

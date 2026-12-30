@@ -3,7 +3,7 @@
 $ErrorActionPreference = 'Stop'
 if (-not $env:CI) { throw 'This test takes over the screen, so it only runs on a build machine.' }
 
-Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type -Namespace Test -Name Native -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string type, string title);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
@@ -118,6 +118,15 @@ function Save-Shot([string]$name, [int]$width, [int]$height) {
     Check "$name opens the window" (Wait-Until { Test-Window 'Snapfang' })
     Start-Sleep -Seconds 1
     Save-Screen "$name-window"
+    [System.Windows.Forms.Clipboard]::Clear()
+    Send-Keys $CTRL, 0x43
+    Check "$name is copied with Ctrl + C" (Wait-Until { [System.Windows.Forms.Clipboard]::ContainsData('PNG') })
+    $copied = [System.Windows.Forms.Clipboard]::GetData('PNG')
+    if ($copied) {
+        $image = [System.Drawing.Image]::FromStream($copied)
+        Check "The copy of $name has every pixel" ($image.Width -eq $width -and $image.Height -eq $height) "$($image.Size)"
+        $image.Dispose()
+    }
     Send-Keys $CTRL, 0x53
     $isSaved = Wait-Until { (Get-Saved 'png').Count -gt $before }
     Check "$name is saved with Ctrl + S" $isSaved
@@ -152,6 +161,15 @@ try {
     $SCREEN_WIDTH, $SCREEN_HEIGHT = [Test.Native]::GetSystemMetrics(0), [Test.Native]::GetSystemMetrics(1)
     $PART = [System.Drawing.Rectangle]::new(100, 100, 400, 300)
     Write-Host "The display is $SCREEN_WIDTH x $SCREEN_HEIGHT."
+
+    # The type of the app, which says whether Windows opens a terminal beside it.
+    $bytes = [System.IO.File]::ReadAllBytes($app)
+    Check 'The app opens without a terminal' ([BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3C) + 0x5C) -eq 2)
+    Check 'The app explains its commands' ((& $app help | Out-String) -match 'Usage: snapfang')
+    $terminal = Start-Process cmd -PassThru -ArgumentList '/k', "`"$app`" help"
+    Start-Sleep -Seconds 3
+    Save-Screen 'terminal'
+    $terminal.Kill($true)
 
     # One plain color behind everything, so anything else in a picture stands out.
     $script = @'

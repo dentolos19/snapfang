@@ -12,6 +12,7 @@ pub extern service TraySys {
     fn output_at(x: i32, y: i32) -> i32 = "snapfang_output_at"
     fn trash(path: [u8]) -> i32 = "snapfang_trash"
     fn copy_png(png: [u8]) -> i32 = "snapfang_copy_png"
+    fn open_terminal() = "snapfang_open_terminal"
 }
 
 /// What the tray can ask for, and what one Snapfang can ask of another.

@@ -365,6 +365,7 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
     let start = Request.Show
     if !args.is_empty() {
         let .Some(mode) = parse_mode(args[0]) else {
+            provide { TraySys } { TraySys.open_terminal() }
             std.sys.Stdio.write_out(USAGE)?
             return
         }

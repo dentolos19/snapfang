@@ -361,3 +361,5 @@ int32_t snapfang_copy_png(const uint8_t *png, size_t png_len) {
     (void)png, (void)png_len;
     return 0;
 }
+
+void snapfang_open_terminal(void) {}
