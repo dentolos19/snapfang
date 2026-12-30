@@ -13,7 +13,7 @@ jobs:
   code:
     name: Check Code (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -32,3 +32,21 @@ jobs:
 
       - name: Run Tests
         run: just test
+
+      # The app test records, and needs a display that it can take over.
+      - name: Setup FFmpeg
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg --yes --no-progress
+
+      - name: Test App
+        if: runner.os == 'Windows'
+        run: just test-app
+
+      - name: Upload Results
+        if: always() && runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-app
+          path: .tmp/windows
+          include-hidden-files: true
+          if-no-files-found: ignore

@@ -25,7 +25,7 @@ start *args:
     @blood run snapfang.main "$@"
 
 build:
-    blood build snapfang.main --release -o snapfang
+    blood build snapfang.main --release -o snapfang{{ if os() == "windows" { ".exe" } else { "" } }}
 
 # Installs the macOS app and the `snapfang` command for the current user.
 [macos]
@@ -58,3 +58,8 @@ check:
 
 test:
     blood test
+
+# Uses the built app with real keys and a real mouse, so it only runs on a build machine.
+[windows]
+test-app: build
+    pwsh -File tests/windows.ps1

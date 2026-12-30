@@ -1,0 +1,202 @@
+# Uses the built app on Windows the way a person does, with real keys and a real mouse.
+# It takes over the pointer, the keyboard, and the screen, so it only runs on a build machine.
+$ErrorActionPreference = 'Stop'
+if (-not $env:CI) { throw 'This test takes over the screen, so it only runs on a build machine.' }
+
+Add-Type -AssemblyName System.Drawing
+Add-Type -Namespace Test -Name Native -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string type, string title);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr w, IntPtr l);
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
+[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+[DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+[DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+[StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect area);
+'@
+[void][Test.Native]::SetProcessDpiAwarenessContext([IntPtr]::new(-4))
+
+$root = Split-Path -Parent $PSScriptRoot
+$app = Join-Path $root 'snapfang.exe'
+$out = Join-Path $root '.tmp/windows'
+$pictures = Join-Path $out 'Pictures/Snapfang'
+Remove-Item $out -Recurse -Force -ErrorAction Ignore
+New-Item $out -ItemType Directory -Force | Out-Null
+# Snapfang saves below this folder.
+$env:USERPROFILE = $out
+
+$CTRL, $SHIFT, $ENTER, $UP, $DOWN = 0x11, 0x10, 0x0D, 0x26, 0x28
+$failed = 0
+
+function Check([string]$name, [bool]$isOk, [string]$detail = '') {
+    if (-not $isOk) { $script:failed++ }
+    Write-Host "$(if ($isOk) { 'PASS' } else { 'FAIL' }) $name $detail"
+}
+
+function Wait-Until([scriptblock]$condition, [int]$seconds = 20) {
+    $end = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $end) {
+        if (& $condition) { return $true }
+        Start-Sleep -Milliseconds 100
+    }
+    $false
+}
+
+function Send-Keys([int[]]$keys) {
+    foreach ($key in $keys) { [Test.Native]::keybd_event($key, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 30 }
+    [array]::Reverse($keys)
+    foreach ($key in $keys) { [Test.Native]::keybd_event($key, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 30 }
+}
+
+function Move-Pointer([int]$x, [int]$y) { [void][Test.Native]::SetCursorPos($x, $y); Start-Sleep -Milliseconds 100 }
+
+function Set-Button([bool]$isDown) {
+    [Test.Native]::mouse_event($(if ($isDown) { 2 } else { 4 }), 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 100
+}
+
+# Drags from one corner of $PART to the other, over the picker.
+function Select-Part {
+    Start-Sleep -Seconds 3
+    Save-Screen 'picker'
+    Move-Pointer $PART.X $PART.Y
+    Set-Button $true
+    Move-Pointer ($PART.X + 50) ($PART.Y + 50)
+    Move-Pointer $PART.Right $PART.Bottom
+    Set-Button $false
+}
+
+function Save-Screen([string]$name) {
+    $image = [System.Drawing.Bitmap]::new($SCREEN_WIDTH, $SCREEN_HEIGHT)
+    $canvas = [System.Drawing.Graphics]::FromImage($image)
+    $canvas.CopyFromScreen(0, 0, 0, 0, $image.Size)
+    $image.Save("$out/$name.png")
+    $canvas.Dispose()
+    $image.Dispose()
+}
+
+function Test-Window([string]$title) {
+    $window = [Test.Native]::FindWindowW([NullString]::Value, $title)
+    $window -ne [IntPtr]::Zero -and [Test.Native]::IsWindowVisible($window)
+}
+
+# Opens the tray menu as a click on the icon does. The icon itself can be anywhere, or hidden behind an arrow.
+function Select-TrayItem([int[]]$keys) {
+    Move-Pointer 200 200
+    [void][Test.Native]::PostMessageW([Test.Native]::FindWindowW('SnapfangTray', [NullString]::Value), 0x8001, [IntPtr]::Zero, [IntPtr]0x0205)
+    Start-Sleep -Seconds 1
+    Save-Screen "tray-$($keys[0])"
+    foreach ($key in $keys) { Send-Keys $key; Start-Sleep -Milliseconds 200 }
+}
+
+function Get-Saved([string]$extension) { @(Get-ChildItem $pictures -Filter "*.$extension" -ErrorAction Ignore | Sort-Object LastWriteTime) }
+
+# How many of a few pixels in the area are not the color of the backdrop.
+function Get-Strangers([string]$path, [System.Drawing.Rectangle]$area) {
+    $image = [System.Drawing.Bitmap]::new($path)
+    $count = 0
+    for ($y = $area.Top; $y -lt $area.Bottom; $y += 4) {
+        for ($x = $area.Left; $x -lt $area.Right; $x += 4) {
+            $color = $image.GetPixel($x, $y)
+            # Video does not keep colors exactly.
+            if ($color.R -lt 235 -or $color.G -gt 20 -or $color.B -lt 235) { $count++ }
+        }
+    }
+    $image.Dispose()
+    $count
+}
+
+function Save-Shot([string]$name, [int]$width, [int]$height) {
+    $before = (Get-Saved 'png').Count
+    Check "$name opens the window" (Wait-Until { Test-Window 'Snapfang' })
+    Start-Sleep -Seconds 1
+    Save-Screen "$name-window"
+    Send-Keys $CTRL, 0x53
+    $isSaved = Wait-Until { (Get-Saved 'png').Count -gt $before }
+    Check "$name is saved with Ctrl + S" $isSaved
+    if (-not $isSaved) { return }
+    $path = (Get-Saved 'png')[-1].FullName
+    $image = [System.Drawing.Bitmap]::new($path)
+    $size = $image.Size
+    $image.Dispose()
+    Check "$name has every pixel" ($size.Width -eq $width -and $size.Height -eq $height) "$size"
+    Check "$name shows the screen" ((Get-Strangers $path ([System.Drawing.Rectangle]::new(0, 0, 200, 200))) -eq 0)
+}
+
+function Test-Video([string]$name, [int]$before, [int]$width, [int]$height, [System.Drawing.Rectangle]$area) {
+    $isSaved = Wait-Until { (Get-Saved 'mp4').Count -gt $before -and (Test-Window 'Snapfang') }
+    Check "$name is saved" $isSaved
+    Start-Sleep -Seconds 1
+    Save-Screen "$name-window"
+    if (-not $isSaved) { return }
+    $path = (Get-Saved 'mp4')[-1].FullName
+    $about = (ffprobe -v error -select_streams v -show_entries 'stream=codec_name,width,height,avg_frame_rate:format=duration' -of json $path) | ConvertFrom-Json
+    $video, $seconds = $about.streams[0], [double]$about.format.duration
+    Check "$name plays and has every pixel" ($video.codec_name -eq 'h264' -and $video.width -eq $width -and $video.height -eq $height -and $seconds -gt 2) "$video $seconds s"
+    ffmpeg -v error -y -ss 1.5 -i $path -frames:v 1 "$out/$name-frame.png"
+    Check "$name shows the screen and not the controls" ((Get-Strangers "$out/$name-frame.png" $area) -eq 0)
+}
+
+$backdrop = $null
+$snapfang = $null
+try {
+    try { Set-DisplayResolution -Width 1920 -Height 1080 -Force | Out-Null } catch { Write-Host "The display keeps its size: $_" }
+    Start-Sleep -Seconds 2
+    $SCREEN_WIDTH, $SCREEN_HEIGHT = [Test.Native]::GetSystemMetrics(0), [Test.Native]::GetSystemMetrics(1)
+    $PART = [System.Drawing.Rectangle]::new(100, 100, 400, 300)
+    Write-Host "The display is $SCREEN_WIDTH x $SCREEN_HEIGHT."
+
+    # One plain color behind everything, so anything else in a picture stands out.
+    $script = @'
+Add-Type -AssemblyName System.Windows.Forms
+$form = [System.Windows.Forms.Form]@{ Text = 'Backdrop'; FormBorderStyle = 'None'; WindowState = 'Maximized'; BackColor = 'Magenta' }
+[System.Windows.Forms.Application]::Run($form)
+'@
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
+    $backdrop = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList '-NoProfile', '-EncodedCommand', $encoded
+    if (-not (Wait-Until { Test-Window 'Backdrop' })) { throw 'The backdrop did not open.' }
+
+    $snapfang = Start-Process $app -PassThru -NoNewWindow -RedirectStandardError "$out/snapfang.log"
+    Check 'The app opens its window' (Wait-Until { Test-Window 'Snapfang' })
+    Start-Sleep -Seconds 2
+    Save-Screen 'start'
+
+    Send-Keys $CTRL, $SHIFT, 0x32
+    Start-Sleep -Seconds 3
+    Save-Shot 'screen' $SCREEN_WIDTH $SCREEN_HEIGHT
+
+    Send-Keys $CTRL, $SHIFT, 0x31
+    Select-Part
+    Save-Shot 'region' $PART.Width $PART.Height
+
+    # The bottom middle, where the controls are.
+    $spot = [System.Drawing.Rectangle]::new($SCREEN_WIDTH / 2 - 120, $SCREEN_HEIGHT - 160, 240, 120)
+    $before = (Get-Saved 'mp4').Count
+    Move-Pointer 20 20
+    & $app record | Out-Null
+    Check 'The controls open while recording' (Wait-Until { Test-Window 'Snapfang Controls' })
+    Start-Sleep -Seconds 4
+    & $app record | Out-Null
+    Test-Video 'record' $before $SCREEN_WIDTH $SCREEN_HEIGHT $spot
+    Check 'The controls close again' (-not (Test-Window 'Snapfang Controls'))
+
+    $before = (Get-Saved 'mp4').Count
+    Send-Keys $CTRL, $SHIFT, 0x34
+    Select-Part
+    Move-Pointer 20 20
+    [void](Wait-Until { Test-Window 'Snapfang Controls' })
+    Start-Sleep -Seconds 4
+    # Stop Recording is the first item.
+    Select-TrayItem $DOWN, $ENTER
+    Test-Video 'record-region' $before $PART.Width $PART.Height ([System.Drawing.Rectangle]::new(0, 0, 60, 60))
+
+    # Quit is the last item.
+    Select-TrayItem $UP, $ENTER
+    Check 'Quit in the tray ends the app' $snapfang.WaitForExit(10000)
+} finally {
+    foreach ($process in $snapfang, $backdrop) { if ($process -and -not $process.HasExited) { $process.Kill($true) } }
+    Get-Content "$out/snapfang.log" -ErrorAction Ignore
+}
+if ($failed) { throw "$failed checks failed." }
