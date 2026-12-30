@@ -13,6 +13,11 @@ Requires: libvulkan.so.1()(64bit)
 Recommends: (ffmpeg or ffmpeg-free)
 Recommends: (gnome-screenshot or grim or maim or spectacle)
 Recommends: glib2
+Recommends: (gstreamer1 if gnome-shell)
+Recommends: (gstreamer1-plugin-openh264 if gnome-shell)
+Recommends: (gstreamer1-plugins-bad-free if gnome-shell)
+Recommends: (gstreamer1-plugins-good if gnome-shell)
+Recommends: (pipewire-gstreamer if gnome-shell)
 Recommends: mesa-vulkan-drivers
 Recommends: wl-clipboard
 Recommends: xclip

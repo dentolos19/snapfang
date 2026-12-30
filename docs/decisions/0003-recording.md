@@ -1,6 +1,6 @@
 # 0003. Recording Through a Second Process
 
-- Status: Accepted, with the `.recording` file superseded by 0004 and Windows by 0016
+- Status: Accepted, with the `.recording` file superseded by 0004, Windows by 0016, and GNOME by 0024
 - Date: 2026-12-29
 
 ## Context

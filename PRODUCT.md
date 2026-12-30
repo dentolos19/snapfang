@@ -26,7 +26,7 @@ People who explain things with pictures and short videos, and who switch between
 ## Scope
 
 - Captures and recordings show the display the pointer is on.
-- With several displays, Linux captures and recordings contain all of them.
+- With several displays, Linux captures and recordings contain all of them. On GNOME with Wayland, a recording shows the one that the user shares.
 - Linux cannot hide a window from recorders. The controls appear there only when they fit outside the recorded region, and otherwise the tray stops the recording.
 - A scrolled page goes straight down and is at most 16,384 pixels high. Pages with videos or other moving parts may not join.
 - Snapfang scrolls by itself on macOS with the Accessibility permission, and on Linux with X11 and `xdotool`. Elsewhere only the user scrolls.

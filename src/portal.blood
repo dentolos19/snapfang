@@ -1,4 +1,4 @@
-/// What an app has to ask the desktop for on Wayland: keys that work from any app, and screenshots on GNOME.
+/// What an app has to ask the desktop for on Wayland: keys that work from any app, and screenshots and recordings on GNOME.
 namespace snapfang
 
 /// The keys to ask the desktop for, as `TraySys.portal_ask_keys` reads them.
@@ -86,10 +86,12 @@ fn State.caps_for(s: State, i: u64) -> Vec<str> {
     s.settings.keys_for(std.os.target(), i).caps(std.os.target())
 }
 
+fn is_gnome_desktop() -> bool needs { std.sys.Env } { (std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "").contains("GNOME") }
+
 /// Whether the desktop has to take the screenshot, because it lets no tool do it or none is installed.
 fn is_shot_by_portal() -> bool needs { std.sys.Env, std.sys.Fs } {
     if !(std.os.target() is .Linux) || !is_wayland() { return false }
-    if (std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "").contains("GNOME") { return true }
+    if is_gnome_desktop() { return true }
     for tool in WAYLAND_TOOLS { if std.sys.which(tool, .BinaryOnly) is .Some(_) { return false } }
     true
 }
@@ -124,4 +126,50 @@ fn portal_file(address: [u8]) -> Option<str> {
         std.url.decode_component(text[7..text.len()], mut path)?
     } catch { std.Malformed { .. } => return .None }
     .Some(move path)
+}
+
+/// A screen that GNOME shares while it is recorded.
+struct SharedScreen {
+    /// The connection that has it, and its number there, as GStreamer takes them.
+    fd: str
+    node: str
+    /// Where it is in a screenshot of all displays, and its own size, which differs where displays have several scales.
+    at: ui.Rect
+    size: ui.Size
+    has_others: bool
+    /// Shares it again without asking. Empty when the user does not want that.
+    token: str
+}
+
+/// Reads what `TraySys.portal_screen` writes.
+fn shared_screen(text: str) -> Option<SharedScreen> {
+    let parts = text.split(" ")
+    if parts.len() < 9 { return .None }
+    let numbers = try { [ std.num.parse_i64(parts[i])?.to_f32() for i in 2..8 ] } catch { std.Malformed | std.Overflow => return .None }
+    .Some(SharedScreen {
+        fd: parts[0].clone(), node: parts[1].clone(), at: ui.Rect.new(numbers[0], numbers[1], numbers[2], numbers[3]),
+        size: ui.Size { w: numbers[4], h: numbers[5] }, has_others: parts[8] == "1", token: if parts.len() > 9 { parts[9].clone() } else { "" },
+    })
+}
+
+/// The screen that `TraySys.portal_ask_screen` asked for, if there is an answer.
+fn read_shared_screen() -> Option<SharedScreen> needs { TraySys } fails { Failed } {
+    let into: Vec<u8> = Vec.filled(1024, 0u8)
+    let len = { let space = into.slice_mut(0, 1024); TraySys.portal_screen(mut space) }
+    if len < 0 { return .None }
+    let answer = try { shared_screen(std.text.from_utf8_slice(into[0..len.to_u64()])?) } catch { std.Malformed { .. } => .None }
+    let .Some(screen) = move answer else { fail Failed { message: "GNOME shared no screen, so nothing was recorded." } }
+    .Some(move screen)
+}
+
+/// Where a part of a screenshot is on the screen, in its own pixels. None when most of it is on another one.
+fn SharedScreen.area_of(screen: SharedScreen, part: ui.Rect) -> Option<ui.Rect> {
+    let (at, size) = (screen.at, screen.size)
+    let (middle_x, middle_y) = (part.x + part.w / 2.0 - at.x, part.y + part.h / 2.0 - at.y)
+    if middle_x < 0.0 || middle_y < 0.0 || middle_x >= at.w || middle_y >= at.h { return .None }
+    let scale = size.w / at.w
+    let (x, y) = (((part.x - at.x) * scale).floor().max(0.0), ((part.y - at.y) * scale).floor().max(0.0))
+    // H.264 wants even sizes.
+    let (right, bottom) = (((part.x + part.w - at.x) * scale).floor().min(size.w), ((part.y + part.h - at.y) * scale).floor().min(size.h))
+    .Some(ui.Rect.new(x, y, ((right - x) / 2.0).floor() * 2.0, ((bottom - y) / 2.0).floor() * 2.0))
 }

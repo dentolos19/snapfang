@@ -47,6 +47,36 @@ fn record_area(os: std.os.Os, is_wayland: bool, whole: ui.Rect, part: Option<Sel
     .Some(ui.Rect.new((whole.x + area.x).floor(), (whole.y + area.y).floor(), w, h))
 }
 
+/// Records the screen that GNOME shares. H.264 at a fixed quality of 18 keeps up with 60 frames per second on the processor.
+/// Only changes make a frame, and one a second when nothing does.
+/// GNOME has a button of its own that takes the screen away at once, and the recorder then cannot finish the file. So it
+/// writes the video in fragments, which play anyway. `on-disconnect=eos` would empty the file.
+fn shared_command(screen: SharedScreen, area: Option<ui.Rect>, path: str) -> Vec<str> {
+    let command: Vec<str> = [
+        "gst-launch-1.0", "-q", "-e", "pipewiresrc", "fd=${screen.fd}", "path=${screen.node}", "do-timestamp=true",
+        "keepalive-time=1000", "resend-last=true", "on-disconnect=none", "!",
+    ]
+    if area is .Some(at) {
+        let (right, bottom) = (screen.size.w - at.x - at.w, screen.size.h - at.y - at.h)
+        for part in ["videocrop", "left=${at.x.to_i64()}", "top=${at.y.to_i64()}", "right=${right.to_i64()}", "bottom=${bottom.to_i64()}", "!"] {
+            command.push(part.clone())
+        }
+    }
+    for part in [
+        "videoconvert", "n-threads=8", "!", "queue", "!", "openh264enc", "gop-size=60", "qp-min=18", "qp-max=18", "complexity=low", "multi-thread=8",
+        "slice-mode=auto", "deblocking=off", "background-detection=false", "adaptive-quantization=false", "!", "h264parse", "!", "mp4mux",
+        "fragment-duration=500", "fragment-mode=first-moov-then-finalise", "!", "filesink", "location=$path",
+    ] { command.push(part.clone()) }
+    stoppable(command)
+}
+
+/// Wraps a recorder so that it ends once `q` is written to it.
+fn stoppable(recorder: Vec<str>) -> Vec<str> {
+    let command: Vec<str> = ["/bin/sh", "-c", RECORD_SCRIPT, "sh"]
+    for part in recorder { command.push(part.clone()) }
+    move command
+}
+
 /// The command that records to `path` until `q` is written to it. `tool` and `encoder` are only read on Linux.
 pub fn record_command(os: std.os.Os, tool: str, encoder: str, area: Option<ui.Rect>, path: str) -> Vec<str> {
     let at = area ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
@@ -86,12 +116,15 @@ pub fn record_command(os: std.os.Os, tool: str, encoder: str, area: Option<ui.Re
     }
     if recorder[0] == "ffmpeg" { push_ffmpeg_encoder(mut recorder, encoder) }
     recorder.push(path.clone())
-    let command: Vec<str> = ["/bin/sh", "-c", RECORD_SCRIPT, "sh"]
-    for part in recorder { command.push(part.clone()) }
-    move command
+    stoppable(recorder)
 }
 
 fn is_wayland() -> bool needs { std.sys.Env } { std.sys.Env.var("WAYLAND_DISPLAY") is .Some(_) }
+
+/// Whether GNOME has to share the screen first. It gives none to `wf-recorder`, and `gpu-screen-recorder` goes around it.
+fn is_recorded_by_portal() -> bool needs { std.sys.Env, std.sys.Fs } {
+    std.os.target() is .Linux && is_wayland() && is_gnome_desktop() && std.sys.which("gpu-screen-recorder", .BinaryOnly) is .None
+}
 
 fn recorder() -> str needs { std.sys.Env, std.sys.Fs } fails { Failed } {
     let tools: Vec<str> = match std.os.target() {
@@ -128,15 +161,18 @@ fn is_reading(mut child: std.sys.PipeChild) -> bool needs { std.sys.Process } {
 }
 
 /// Records until the user stops it, and returns the path of the video.
-/// `turn` runs the window once and returns whether to go on.
-pub fn record(area: Option<ui.Rect>, turn: |u64| -> bool) -> str
+/// `turn` runs the window once and returns whether to go on. A `screen` that GNOME shares counts `area` in its own pixels.
+pub fn record(area: Option<ui.Rect>, screen: Option<SharedScreen>, turn: |u64| -> bool) -> str
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process }
     fails { Failed, std.sys.IoError }
 {
     let path = new_path(if std.os.target() is .MacOs { "mov" } else { "mp4" })?
-    let tool = recorder()?
-    let encoder = if tool == "ffmpeg" || tool == "wf-recorder" { available_h264_encoder() } else { "libx264" }
-    let command = std.sys.argv_command(record_command(std.os.target(), tool, encoder, area, path))
+    let argv = if screen is .Some(shared) { shared_command(shared, area, path) } else {
+        let tool = recorder()?
+        let encoder = if tool == "ffmpeg" || tool == "wf-recorder" { available_h264_encoder() } else { "libx264" }
+        record_command(std.os.target(), tool, encoder, area, path)
+    }
+    let command = std.sys.argv_command(argv)
     let child = std.sys.spawn_stdin(command)?
     let is_running = run_beside(1000, turn) { is_reading(mut child) }
     // A recorder that already ended has nothing left to stop.

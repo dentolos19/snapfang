@@ -141,6 +141,33 @@ fn capture_shot(mut s: State, mode: Mode, display: Option<ui.DisplayMetrics>, ex
     .None
 }
 
+/// Waits until GNOME shares the screen that has `part`, or any. Returns none when the app quits meanwhile.
+fn share_screen(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, part: Option<Selection>) -> Option<SharedScreen>
+    needs { TraySys, std.sys.Env, std.sys.Fs, ui.WindowHost }
+    fails { Failed }
+{
+    let _ = first_installed(["gst-launch-1.0"], "record the screen")?
+    let token = s.settings.screen_token.clone()
+    loop {
+        TraySys.portal_ask_screen(token)
+        let answer: Option<SharedScreen> = .None
+        while answer is .None {
+            if !step_within(mut window, mut scene, mut s, 12) || s.request is .Some(.Quit) { return .None }
+            s.request = .None
+            answer = read_shared_screen()?
+        }
+        let .Some(screen) = move answer else { return .None }
+        // Each token works once, so a new one is saved before anything can go wrong.
+        s.settings.screen_token = screen.token.clone()
+        try { save_settings(s.settings)? } catch { Failed { .. } | std.sys.IoError { .. } => s.is_unsaved = true }
+        // With several screens, only the user knows which one to record, unless there is a part of one.
+        let is_right = match part { .Some(chosen) => screen.area_of(chosen.pixels) is .Some(_), .None => !screen.has_others || token.is_empty() }
+        if is_right { return .Some(move screen) }
+        if token.is_empty() { fail Failed { message: "The part you chose is on another screen. Share the one that it is on." } }
+        token = ""
+    }
+}
+
 /// Records `part` or the whole display until the user stops it. Returns whether the app goes on.
 fn record_screen(
     mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, display: Option<ui.DisplayMetrics>, part: Option<Selection>,
@@ -150,12 +177,19 @@ fn record_screen(
     let is_open = true
     s.notice = try {
         let area = record_area(std.os.target(), is_wayland(), display_area(display)?, part)
+        let screen: Option<SharedScreen> = .None
+        defer TraySys.portal_end_screen()
+        if is_recorded_by_portal() {
+            let .Some(shared) = share_screen(mut window, mut scene, mut s, part)? else { return false }
+            area = if part is .Some(chosen) { shared.area_of(chosen.pixels) } else { .None }
+            screen = .Some(move shared)
+        }
         let controls = open_controls(display, part)
         defer { for i in 0..controls.len() { controls[i].close() } }
         // With nothing else to stop it, a recording needs the Stop button in the window.
         if s.is_visible && controls.is_empty() && !has_tray() && !s.hotkeys.contains(.Record) { window.set_visible(true) }
         let panel = ui.Scene.new<Msg>(CONTROLS_WIDTH, CONTROLS_HEIGHT)
-        let path = record(area) { seconds =>
+        let path = record(area, screen) { seconds =>
             if !(s.recording is .Some(last) && last == seconds) {
                 s.recording = .Some(seconds)
                 show_in_tray(s.recording)
