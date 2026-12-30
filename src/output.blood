@@ -52,3 +52,17 @@ pub fn save_png(png: Vec<u8>) -> str
     std.sys.Fs.write_atomic(path, png)?
     move path
 }
+
+/// What the user knows the Trash as.
+fn trash_name() -> str { if std.os.target() is .Windows { "Recycle Bin" } else { "Trash" } }
+
+/// Moves a file to where the user can still get it back. One that is already gone is fine.
+fn trash(path: str) needs { TraySys, std.sys.Fs, std.sys.Process } fails { Failed, std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { return }
+    let is_moved = if std.os.target() is .Linux {
+        std.sys.Process.run_status(std.sys.argv_command(["gio", "trash", path.clone()]))?.status is .Code { code: 0 }
+    } else {
+        TraySys.trash(path) != 0
+    }
+    if !is_moved { fail Failed { message: "${std.path.file_name(path) ?? path} could not be moved to the ${trash_name()}." } }
+}

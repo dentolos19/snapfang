@@ -4,7 +4,7 @@ A camera viewfinder in a dark room. The screenshot is the only bright thing in t
 
 ## Layout
 
-- **Bar**: The four captures on the left, the size of the screenshot or the last message in the middle, and Undo, Copy, Save, and Settings on the right. In narrow windows the captures show only their icons.
+- **Bar**: The four captures on the left, the size of the screenshot or the last message in the middle, and Delete, Undo, Copy, Save, and Settings on the right. In narrow windows the captures show only their icons.
 - **Stage**: The screenshot on a dotted background, scaled down to fit and never up.
 - **Settings**: A panel that takes the place of the screenshot, with a switch for each choice and the keys of each action. Settings, Done, or Escape closes it, and so does opening a screenshot.
 - **Launcher**: Fills the stage when there is no screenshot, with one cell for each action, what it does, and its key.
@@ -37,12 +37,14 @@ A small capsule with a red dot, the elapsed time, and Stop. It sits at the botto
 ## Behavior
 
 - The window hides before a capture and returns with the result. The settings can keep it on screen while a region is selected, or in the tray afterwards. It always returns when something went wrong.
+- A right click opens a menu on a screenshot, a recording, a mark, and each capture. It selects what was clicked and offers only what works there.
 - New keys are pressed, not typed. They need Ctrl, Alt, or Cmd, or a function key, and two actions cannot share them.
 - While recording, Record becomes a red Stop button with the elapsed time, and the other buttons are off.
 - Select takes the mark under the pointer, puts corner brackets around it, and moves it with a drag. A color recolors it, and Delete removes it.
 - The picture of a recording follows the handle that moved last. The arrow keys move that handle by a tenth of a second.
 - A trim is a new video beside the original, as a crop is a new screenshot.
-- Undo takes back the last change to the marks. On a screenshot without changes it opens the one before it, and it never deletes a screenshot.
+- Undo takes back the last change to the marks. On a screenshot without changes it opens the one before it, and it never deletes a screenshot. It also brings back the screenshot that was deleted last.
+- Deleting does not ask first. Files go to the Trash, or the Recycle Bin on Windows, and the menu says so.
 - The window also hides while recording, unless nothing else can stop it.
 - Closing the window leaves the app in the tray. Without a tray it quits.
 

@@ -351,6 +351,12 @@ int32_t snapfang_output_at(int32_t x, int32_t y) {
     return -1;
 }
 
+// src/output.blood runs `gio` instead.
+int32_t snapfang_trash(const uint8_t *path, size_t path_len) {
+    (void)path, (void)path_len;
+    return 0;
+}
+
 int32_t snapfang_copy_png(const uint8_t *png, size_t png_len) {
     (void)png, (void)png_len;
     return 0;

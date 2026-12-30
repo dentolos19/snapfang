@@ -121,6 +121,13 @@ int32_t snapfang_output_at(int32_t x, int32_t y) {
     return -1;
 }
 
+int32_t snapfang_trash(const uint8_t *path, size_t path_len) {
+    @autoreleasepool {
+        NSURL *file = [NSURL fileURLWithPath:text(path, path_len)];
+        return [NSFileManager.defaultManager trashItemAtURL:file resultingItemURL:nil error:nil];
+    }
+}
+
 int32_t snapfang_copy_png(const uint8_t *png, size_t png_len) {
     @autoreleasepool {
         NSPasteboard *board = NSPasteboard.generalPasteboard;

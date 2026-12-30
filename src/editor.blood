@@ -70,7 +70,23 @@ fn thumbnail(img: image.Image) -> image.Image fails { image.Error } {
 
 /// Work that needs the window or the system, which `update` cannot reach. The main loop does it.
 @derive(Copy, Eq)
-pub enum Request { Capture(Mode), Crop(ui.Rect), Copy, Save, Play, Trim, Stop, Show, Quit }
+pub enum Request { Capture(Mode), Crop(ui.Rect), Copy, Save, Delete, Play, Trim, Stop, Show, Quit }
+
+/// What was clicked with the right button. A picture comes with the mark that is there.
+@derive(Copy)
+pub enum Place { Capture(Mode), Shot(u64), Picture(Option<u64>) }
+
+@derive(Copy)
+struct Menu {
+    /// In the window, in points.
+    at: ui.canvas.Pt
+    place: Place
+}
+
+struct MenuItem {
+    label: str
+    msg: Msg
+}
 
 @derive(Copy)
 pub enum Choice { HideForRegion, ShowEditor, Copy }
@@ -105,6 +121,9 @@ pub struct State {
     /// Whether the pointer holds a handle of the trim, and whether the frame shown is not the one there.
     is_sliding: bool = false
     is_frame_stale: bool = false
+    /// The screenshot that was deleted last and where it was, for Undo.
+    deleted: Option<(u64, Shot)> = .None
+    menu: Option<Menu> = .None
     settings: Settings = Settings {}
     /// Whether the settings still have to be saved and their keys registered.
     is_unsaved: bool = false
@@ -134,6 +153,8 @@ pub enum Msg {
     Commit
     Discard
     Undo
+    Menu { place: Place, at: ui.canvas.Pt }
+    CloseMenu
     /// Opens or closes the settings.
     Configure
     Flip(Choice)
@@ -164,6 +185,7 @@ pub fn State.add_shot(mut s: State, move next: Shot) { s.insert_shot(s.shots.len
 pub fn State.add_crop(mut s: State, move next: Shot) { s.insert_shot(s.current + 1, move next) }
 
 fn State.insert_shot(mut s: State, at: u64, move next: Shot) {
+    s.deleted = .None
     s.shots.insert(at, move next) catch { std.NotFound => return }
     s.show(at)
     if s.shots.len() <= MAX_SHOTS { return }
@@ -171,6 +193,15 @@ fn State.insert_shot(mut s: State, at: u64, move next: Shot) {
     let oldest: u64 = if at == 1 { 2 } else { 0 }
     if s.shots.try_remove(oldest) is .Some(old) { s.unused.push(old.thumb) }
     if oldest < at { s.current -= 1 }
+}
+
+/// Takes the current shot out of the filmstrip. Undo brings a screenshot back, but not a video, whose file is gone.
+fn State.delete_shot(mut s: State) {
+    let at = s.current
+    let .Some(old) = s.shots.try_remove(at) else { return }
+    s.unused.push(old.thumb)
+    s.deleted = if old.clip is .None { .Some((at, Shot { thumb: ui.ImageId.none(), files: [], ..old })) } else { .None }
+    s.show(if at > 0 && at == s.shots.len() { at - 1 } else { at })
 }
 
 /// Opens one of the shots.
@@ -200,6 +231,7 @@ fn State.release(mut s: State) {
 
 /// Keeps the marks as they are for Undo.
 fn State.remember(mut s: State) {
+    s.deleted = .None
     let marks = s.shots[s.current].marks.clone()
     s.shots[s.current].history.push(move marks)
 }
@@ -249,9 +281,10 @@ pub fn State.commit(mut s: State) {
     }
 }
 
-/// Takes back the draft or the last change. A shot without any leads back to the one before it.
+/// Takes back the draft, the last deletion, or the last change. A shot without any leads back to the one before it.
 pub fn State.undo(mut s: State) {
     if s.draft is .Some(_) { s.draft = .None; return }
+    if std.mem.replace(mut s.deleted, .None) is .Some((at, shot)) { s.insert_shot(at, move shot); return }
     if s.shots.is_empty() { return }
     s.release()
     if s.shots[s.current].history.try_pop() is .Some(marks) {
@@ -263,7 +296,7 @@ pub fn State.undo(mut s: State) {
 
 pub fn State.can_undo(s: State) -> bool {
     let has_changes = match s.shot() { .Some(shot) => !shot.history.is_empty(), .None => false }
-    s.draft is .Some(_) || has_changes || s.current > 0
+    s.draft is .Some(_) || s.deleted is .Some(_) || has_changes || s.current > 0
 }
 
 /// Moves the end of the draft to `to`. Text stays where it was placed.
@@ -278,8 +311,8 @@ fn State.drag(mut s: State, to: ui.canvas.Pt) {
 }
 
 fn typing_id() -> ui.Id {
-    let id = ui.key("root")
-    for name in ["body", "stage", "work", "light", "rim", "place", "typing"] { id = id.child(name) }
+    let id = ui.key("window")
+    for name in ["root", "body", "stage", "work", "light", "rim", "place", "typing"] { id = id.child(name) }
     id
 }
 
@@ -288,6 +321,7 @@ fn color_at(i: u64) -> ui.Color { ui.Color.from_rgb(COLORS[i].0, 1.0) }
 pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move msg {
         .Ask(request) => {
+            s.menu = .None
             s.commit()
             s.notice = ""
             s.request = .Some(request)
@@ -312,6 +346,7 @@ pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
         }
         .Down(at) => {
             s.commit()
+            s.release()
             s.notice = ""
             if s.shot() is .Some(shot) {
                 let points: Vec<ui.canvas.Pt> = if s.tool is .Pen || s.tool is .Text { [at] } else { [at, at] }
@@ -334,7 +369,10 @@ pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
             s.grab = if mark is .Some(_) { .Some(at) } else { .None }
             s.is_moved = false
         }
-        .Delete => s.delete_selected()
+        .Delete => {
+            s.menu = .None
+            s.delete_selected()
+        }
         .Hold(at) => {
             s.notice = ""
             s.is_sliding = true
@@ -356,7 +394,26 @@ pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
             s.close_settings()
             s.release()
         }
-        .Undo => s.undo()
+        .Undo => {
+            s.notice = ""
+            s.undo()
+        }
+        // A trim or recording that runs still needs the shots where they are.
+        .Menu { place, at } => if !s.is_busy() {
+            s.commit()
+            s.notice = ""
+            match place {
+                .Capture(_) => {}
+                .Shot(i) => {
+                    s.close_settings()
+                    s.open(i)
+                    s.release()
+                }
+                .Picture(mark) => s.selected = mark
+            }
+            s.menu = .Some(Menu { at, place })
+        }
+        .CloseMenu => s.menu = .None
         .Configure => {
             s.commit()
             s.notice = ""
@@ -372,6 +429,7 @@ pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
             s.is_unsaved = true
         }
         .Learn(i) => {
+            s.menu = .None
             s.notice = ""
             s.is_configuring = true
             s.learning = if s.learning is .Some(at) && at == i { .None } else { .Some(i) }
@@ -402,7 +460,22 @@ fn capture_buttons(s: State, mut v: ui.View<Msg>, is_compact: bool) {
                 )
             }
             push_button(mut v, mode.name(), spec, .Ask(request))
+            capture_menu(mut v, mode)
         }
+    }
+}
+
+/// Lets a right click on what was just drawn open the menu of `mode`.
+fn capture_menu(mut v: ui.View<Msg>, mode: Mode) {
+    // Linux has no keys to change.
+    if !(std.os.target() is .Linux) { v.on_input { move e => right_click(e, .Capture(mode)) } }
+}
+
+fn right_click(e: ui.InputEvent, place: Place) -> ui.Reply<Msg> {
+    if e.kind is .Down { button, .. } && button is .Right {
+        .Send(.Menu { place, at: ui.canvas.Pt.new(e.rect.x + e.x, e.rect.y + e.y) })
+    } else {
+        .Pass
     }
 }
 
@@ -435,6 +508,7 @@ fn top_bar(s: State, mut v: ui.View<Msg>) {
             v.text("size", about, v.style(text_style(12.0, ui.FACE_MEDIUM, MUTED)))
         }
     }
+    push_button(mut v, "delete", ButtonSpec { label: "Delete", icon: .Some(.Delete), is_icon_only: true, is_off: s.shots.is_empty() || is_away }, .Ask(.Delete))
     push_button(mut v, "undo", ButtonSpec { label: "Undo", icon: .Some(.Undo), is_icon_only: true, is_off: !s.can_undo() || is_away }, .Undo)
     push_button(mut v, "copy", ButtonSpec { label: "Copy", look: .Raised, is_off }, .Ask(.Copy))
     push_button(mut v, "save", ButtonSpec { label: "Save", look: .Primary, is_off }, .Ask(.Save))
@@ -502,6 +576,7 @@ fn cell(s: State, mut v: ui.View<Msg>, i: u64) {
         v.text("about", ABOUT[i], v.style(text_style(12.0, ui.FACE_REGULAR, MUTED)))
     }
     if is_off { v.describe(ui.DISABLED, "") } else { v.on_click(.Ask(.Capture(mode))) }
+    capture_menu(mut v, mode)
 }
 
 fn key_cap(mut v: ui.View<Msg>, text: str) {
@@ -541,6 +616,7 @@ fn filmstrip(s: State, mut v: ui.View<Msg>) {
                 }
             }
             v.on_click(.Open(i))
+            v.on_input { move e => right_click(e, .Shot(i)) }
             v.describe(if is_current { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
             v.describe_label(if shot.clip is .Some(_) { "Video ${i + 1}" } else { "Shot ${i + 1}" })
         }
@@ -694,16 +770,20 @@ fn picture(s: State, mut v: ui.View<Msg>, shot: Shot) {
                 v.stack("selected", ui.Box.fill()) { mut v => place(mut v, x, y) { mut v => brackets(mut v, around, rgb(SHUTTER)) } }
             }
         }
-        if shot.clip is .Some(_) { return }
+        if shot.clip is .Some(_) {
+            v.on_input { move e => right_click(e, .Picture(.None)) }
+            return
+        }
         let extents: Vec<ui.Rect> = []
-        if s.tool is .Select { for mark in shot.marks { extents.push(extent(mut v, mark)) } }
+        for mark in shot.marks { extents.push(extent(mut v, mark)) }
         v.on_input { move e =>
             let at = ui.canvas.Pt.new((e.x / scale).max(0.0).min(w), (e.y / scale).max(0.0).min(h))
+            let found = mark_at(shot.marks.view_of(), extents.view_of(), at, REACH / scale)
             match e.kind {
                 .Down { button, .. } => if !(button is .Left) {
-                    .Pass
+                    right_click(e, .Picture(found))
                 } else if s.tool is .Select {
-                    .Send(.Grab { mark: mark_at(shot.marks.view_of(), extents.view_of(), at, REACH / scale), at })
+                    .Send(.Grab { mark: found, at })
                 } else {
                     .Send(.Down(at))
                 }
@@ -728,6 +808,65 @@ fn dots(mut v: ui.View<Msg>, size: ui.Size) {
     v.decorative()
 }
 
+/// What the menu offers. The current shot is always the one that was clicked.
+fn menu_items(s: State, place: Place) -> Vec<MenuItem> {
+    let items: Vec<MenuItem> = []
+    if place is .Capture(mode) {
+        for i in 0..MODES.len() {
+            if MODES[i] != mode { continue }
+            items.push(MenuItem { label: ACTIONS[i].0.clone(), msg: .Ask(.Capture(mode)) })
+            items.push(MenuItem { label: "Change Keys", msg: .Learn(i) })
+        }
+        return move items
+    }
+    let .Some(shot) = s.shot() else { return move items }
+    if s.selected is .Some(_) { items.push(MenuItem { label: "Delete Mark", msg: .Delete }) }
+    if shot.clip is .Some(_) {
+        items.push(MenuItem { label: "Play", msg: .Ask(.Play) })
+    } else {
+        items.push(MenuItem { label: "Copy", msg: .Ask(.Copy) })
+        items.push(MenuItem { label: "Save", msg: .Ask(.Save) })
+    }
+    let has_file = shot.clip is .Some(_) || !shot.files.is_empty()
+    items.push(MenuItem { label: if has_file { "Move to ${trash_name()}" } else { "Delete Screenshot" }, msg: .Ask(.Delete) })
+    move items
+}
+
+const MENU_WIDTH: f32 = 190.0
+const MENU_ROW: f32 = 30.0
+const MENU_PAD: f32 = 5.0
+
+fn menu(s: State, mut v: ui.View<Msg>, open: Menu) {
+    let window = v.vp()
+    let items = menu_items(s, open.place)
+    let height = items.len().to_f32() * MENU_ROW + MENU_PAD * 2.0
+    let (x, y) = (open.at.x.min(window.w - MENU_WIDTH - 8.0).max(0.0), open.at.y.min(window.h - height - 8.0).max(0.0))
+    v.stack("menu", ui.Box { style: v.style(ui.Style { overlay: true }), ..ui.Box.fill() }) { mut v =>
+        // What lies above everything else also takes its keys.
+        bind_hotkeys(s, mut v)
+        v.key(.Escape, ui.Mods {}, .CloseMenu)
+        v.rect("beside", ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }), ..ui.Box.fill() })
+        v.on_input { move e => if e.kind is .Down { .. } { .Send(.CloseMenu) } else { .Pass } }
+        v.decorative()
+        place(mut v, x, y) { mut v =>
+            let style = v.style(ui.Style {
+                overlay: true, bg: .Some(rgb(CHASSIS)), radius: 10.0, border_w: 1.0, border: .Some(rgb(EDGE)),
+                shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.4,
+            })
+            v.col("items", ui.Box { style, pad: ui.Insets.all(MENU_PAD), ..ui.Box.fixed(MENU_WIDTH, height) }) { mut v =>
+                for i in 0..items.len() {
+                    let row = v.style(ui.Style { bg: .Some(rgb(CHASSIS)), hover_bg: .Some(rgb(HOVERED)), radius: 6.0 })
+                    v.row_ix(i, ui.Box { style: row, h: .Fixed { pt: MENU_ROW }, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                        v.text("text", items[i].label, v.style(text_style(13.0, ui.FACE_REGULAR, INK)))
+                    }
+                    v.on_click(items[i].msg.clone())
+                    v.describe_label(items[i].label)
+                }
+            }
+        }
+    }
+}
+
 fn bind_hotkeys(s: State, mut v: ui.View<Msg>) {
     for i in 0..MODES.len() {
         v.key(.Hotkey { id: i.to_u32() }, ui.Mods {}, if s.learning is .Some(_) { .Taken(i) } else { .Ask(.Capture(MODES[i])) })
@@ -746,6 +885,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             v.key(.Char { ch: 99u32 }, mods, .Ask(.Copy))
             v.key(.Char { ch: 115u32 }, mods, .Ask(.Save))
         }
+        if !s.shots.is_empty() && s.draft is .None { for key in [ui.KeyIn.Backspace, ui.KeyIn.Delete] { v.key(key, mods, .Ask(.Delete)) } }
     }
     // A focused text field takes its letters before these do.
     if s.has_picture() && !s.is_configuring { for entry in TOOLS { v.key(.Char { ch: entry.key }, ui.Mods {}, .Pick(entry.tool)) } }
@@ -755,37 +895,40 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     if s.selected is .Some(_) { for key in [ui.KeyIn.Backspace, ui.KeyIn.Delete] { v.key(key, ui.Mods {}, .Delete) } }
     let window = v.vp()
     let line = v.style(ui.Style { bg: .Some(rgb(HAIRLINE)) })
-    v.col("root", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(WELL)) }), w: .Fill, h: .Fill }) { mut v =>
-        let left: f32 = if std.os.target() is .MacOs { WINDOW_BUTTONS } else { 12.0 }
-        let pad = ui.Insets { left, top: 0.0, right: 12.0, bottom: 0.0 }
-        v.row("bar", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(CHASSIS)) }), h: .Fixed { pt: BAR_HEIGHT }, gap: 8.0, align: .Center, pad }) { mut v =>
-            top_bar(s, mut v)
-        }
-        v.rect("under", ui.Box { style: line, h: .Fixed { pt: 1.0 } })
-        v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            if s.shots.len() > 1 {
-                filmstrip(s, mut v)
-                v.rect("beside", ui.Box { style: line, w: .Fixed { pt: 1.0 }, h: .Fill })
+    v.stack("window", ui.Box.fill()) { mut v =>
+        v.col("root", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(WELL)) }), w: .Fill, h: .Fill }) { mut v =>
+            let left: f32 = if std.os.target() is .MacOs { WINDOW_BUTTONS } else { 12.0 }
+            let pad = ui.Insets { left, top: 0.0, right: 12.0, bottom: 0.0 }
+            v.row("bar", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(CHASSIS)) }), h: .Fixed { pt: BAR_HEIGHT }, gap: 8.0, align: .Center, pad }) { mut v =>
+                top_bar(s, mut v)
             }
-            let cut = v.style(ui.Style { clip_children: true })
-            v.stack("stage", ui.Box { style: cut, w: .Fill, h: .Fill }) { mut v =>
-                dots(mut v, window)
-                if s.is_configuring { settings_panel(s, mut v); return }
-                match s.shot() {
-                    .Some(shot) => v.col("work", ui.Box { h: .Fill, align: .Center }) { mut v =>
-                        let space = ui.Insets { left: 0.0, top: MARGIN, right: 0.0, bottom: 0.0 }
-                        v.col("light", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: space }) { mut v => picture(s, mut v, shot) }
-                        v.row("below", ui.Box { h: .Fixed { pt: DOCK_SPACE }, align: .Center, justify: .Center }) { mut v =>
-                            if shot.clip is .Some(clip) {
-                                if s.recording is .None { trimmer(s, mut v, clip) }
-                            } else if !s.is_busy() {
-                                tools(s, mut v)
+            v.rect("under", ui.Box { style: line, h: .Fixed { pt: 1.0 } })
+            v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                if s.shots.len() > 1 {
+                    filmstrip(s, mut v)
+                    v.rect("beside", ui.Box { style: line, w: .Fixed { pt: 1.0 }, h: .Fill })
+                }
+                let cut = v.style(ui.Style { clip_children: true })
+                v.stack("stage", ui.Box { style: cut, w: .Fill, h: .Fill }) { mut v =>
+                    dots(mut v, window)
+                    if s.is_configuring { settings_panel(s, mut v); return }
+                    match s.shot() {
+                        .Some(shot) => v.col("work", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                            let space = ui.Insets { left: 0.0, top: MARGIN, right: 0.0, bottom: 0.0 }
+                            v.col("light", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: space }) { mut v => picture(s, mut v, shot) }
+                            v.row("below", ui.Box { h: .Fixed { pt: DOCK_SPACE }, align: .Center, justify: .Center }) { mut v =>
+                                if shot.clip is .Some(clip) {
+                                    if s.recording is .None { trimmer(s, mut v, clip) }
+                                } else if !s.is_busy() {
+                                    tools(s, mut v)
+                                }
                             }
                         }
+                        .None => launcher(s, mut v)
                     }
-                    .None => launcher(s, mut v)
                 }
             }
         }
+        if s.menu is .Some(open) { menu(s, mut v, open) }
     }
 }

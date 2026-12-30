@@ -147,6 +147,21 @@ int32_t snapfang_output_at(int32_t x, int32_t y) {
     return found;
 }
 
+int32_t snapfang_trash(const uint8_t *path, size_t path_len) {
+    // The shell reads a list of paths that ends in an empty one, and takes only backslashes.
+    wchar_t files[MAX_PATH + 1] = {0};
+    widen(path, path_len, files, MAX_PATH);
+    if (!files[0]) return 0;
+    for (wchar_t *at = files; *at; at++) if (*at == L'/') *at = L'\\';
+    SHFILEOPSTRUCTW work = {
+        .wFunc = FO_DELETE,
+        .pFrom = files,
+        // Asks first where there is no Recycle Bin and the file would be gone for good.
+        .fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | FOF_SILENT | FOF_NOERRORUI,
+    };
+    return SHFileOperationW(&work) == 0 && !work.fAnyOperationsAborted;
+}
+
 int32_t snapfang_copy_png(const uint8_t *png, size_t png_len) {
     HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, png_len);
     void *copy = memory ? GlobalLock(memory) : NULL;

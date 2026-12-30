@@ -10,6 +10,7 @@ pub extern service TraySys {
     fn set(menu: [u8], title: [u8], is_recording: i32) = "snapfang_tray_set"
     fn poll() -> i32 = "snapfang_tray_poll"
     fn output_at(x: i32, y: i32) -> i32 = "snapfang_output_at"
+    fn trash(path: [u8]) -> i32 = "snapfang_trash"
     fn copy_png(png: [u8]) -> i32 = "snapfang_copy_png"
 }
 

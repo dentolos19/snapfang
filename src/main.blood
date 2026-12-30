@@ -211,7 +211,9 @@ fn export(mut s: State, is_copy: bool) -> bool
         } else {
             let path = save_png(png)?
             is_done = true
-            saved(path)
+            let text = saved(path)
+            s.shots[s.current].files.push(move path)
+            move text
         }
     } catch {
         Failed { message } => message,
@@ -219,6 +221,21 @@ fn export(mut s: State, is_copy: bool) -> bool
         image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => "The picture could not be encoded.",
     }
     is_done
+}
+
+/// Deletes the current shot, and moves its files to the Trash.
+fn delete_shot(mut s: State) needs { TraySys, std.sys.Fs, std.sys.Process } {
+    let .Some(shot) = s.shot() else { return }
+    let files = shot.files.clone()
+    if shot.clip is .Some(clip) { files.push(clip.path.clone()) }
+    s.notice = try {
+        for file in files { trash(file)? }
+        s.delete_shot()
+        if files.is_empty() { "Deleted. Undo brings it back." } else { "Moved to the ${trash_name()}." }
+    } catch {
+        Failed { message } => message,
+        std.sys.IoError { path, kind, .. } => "The file could not be deleted: $kind $path",
+    }
 }
 
 /// Registers the keys of the settings with the system.
@@ -290,7 +307,7 @@ fn run(start: Request)
                 let display = window.display_at_pointer()
                 let is_left_open = s.is_visible && !s.settings.is_hidden_for_region && (mode is .Region || mode is .RecordRegion)
                 if is_left_open {
-                    // Draws the window without the button that was just clicked.
+                    // Draws the window without the button or menu that was just clicked.
                     if !step(mut window, mut scene, mut s) { return }
                     s.request = .None
                 }
@@ -329,6 +346,7 @@ fn run(start: Request)
             .Crop(area) => crop_shot(mut s, area)
             .Copy => { let _ = export(mut s, true) }
             .Save => { let _ = export(mut s, false) }
+            .Delete => delete_shot(mut s)
             .Play => play_shot(mut s)
             .Trim => if !trim_shot(mut window, mut scene, mut s) { return }
             .Show => show(mut window, mut s)

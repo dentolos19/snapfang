@@ -1,4 +1,4 @@
-// The system tray, and the one running Snapfang that owns it. Blood has neither.
+// The system tray, the one running Snapfang that owns it, and the Trash. Blood has none of them.
 // src/tray.blood declares these functions and decides what the codes mean.
 #pragma once
 #include <stddef.h>
@@ -16,6 +16,8 @@ void snapfang_tray_set(const uint8_t *menu, size_t menu_len, const uint8_t *titl
 int32_t snapfang_tray_poll(void);
 // The number FFmpeg gives the display at a point on Windows, or -1.
 int32_t snapfang_output_at(int32_t x, int32_t y);
+// Moves a file to the Trash of macOS or the Recycle Bin of Windows. Returns 0 when it stays where it is.
+int32_t snapfang_trash(const uint8_t *path, size_t path_len);
 // Puts a PNG on the clipboard of macOS or Windows. Returns 0 when that fails.
 int32_t snapfang_copy_png(const uint8_t *png, size_t png_len);
 

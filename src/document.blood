@@ -25,6 +25,8 @@ pub struct Shot {
     history: Vec<Vec<Mark>> = []
     /// Only a recording has one.
     clip: Option<Clip> = .None
+    /// Where the screenshot was saved.
+    files: Vec<str> = []
     /// A small copy of `image` in the window, once it is uploaded.
     thumb: ui.ImageId = ui.ImageId.none()
 }

@@ -16,6 +16,7 @@ People who explain things with pictures and short videos, and who switch between
 - **Annotation**: Arrow, box, pen, text, redact, and crop in six colors. A mark can be selected again to move, recolor, or delete it.
 - **Trimming**: A recording opens when it stops, and its start and end can be cut off. The original stays.
 - **Filmstrip**: The last eight screenshots and recordings stay open until the app quits.
+- **Deleting**: What is in the filmstrip can be deleted together with its file, which goes to the Trash.
 - **Settings**: The keys, whether the window hides while a region is selected, whether it opens after a capture, and whether screenshots are copied right away.
 - **One Place for Files**: Everything is saved to `Pictures/Snapfang` with the date and time as its name.
 
@@ -30,4 +31,5 @@ People who explain things with pictures and short videos, and who switch between
 
 - Recording sound or the camera, and pausing a recording.
 - Editing videos beyond trimming them.
+- Browsing or deleting files from earlier launches. They are in `Pictures/Snapfang`.
 - Uploading, accounts, and sharing links.
