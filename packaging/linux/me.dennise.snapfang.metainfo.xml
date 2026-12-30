@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>me.dennise.snapfang</id>
+  <name>Snapfang</name>
+  <summary>Take screenshots, mark them up, and record the screen</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="me.dennise">
+    <name>dentolos19</name>
+  </developer>
+  <description>
+    <p>Snapfang takes screenshots, marks them up, and records the screen. It stays in the tray, copies every screenshot right away, and saves everything to one folder.</p>
+  </description>
+  <launchable type="desktop-id">snapfang.desktop</launchable>
+  <url type="homepage">https://github.com/dentolos19/snapfang</url>
+  <url type="bugtracker">https://github.com/dentolos19/snapfang/issues</url>
+  <content_rating type="oars-1.1"/>
+</component>

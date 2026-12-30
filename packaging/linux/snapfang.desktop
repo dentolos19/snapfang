@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Snapfang
+GenericName=Screenshot Tool
+Comment=Take screenshots, mark them up, and record the screen
+Exec=snapfang
+Icon=snapfang
+Terminal=false
+Categories=Graphics;
+Keywords=annotate;capture;record;screen;screenshot;
+StartupWMClass=snapfang

@@ -31,6 +31,10 @@ jobs:
       - name: Setup Project
         uses: ./.github/actions/setup
 
+      - name: Setup Packaging Tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get install --yes --no-install-recommends makepkg pacman-package-manager rpm
+
       - name: Build App
         shell: bash
         run: |
@@ -39,18 +43,18 @@ jobs:
             macOS)
               just identity=- install-app
               ditto -c -k --keepParent /Applications/Snapfang.app dist/snapfang-macos-arm64.zip
+              scripts/package_dmg.sh /Applications/Snapfang.app
               ;;
             Linux)
               just build
               tar -czf dist/snapfang-linux-x64.tar.gz snapfang
+              scripts/package_deb.sh
+              scripts/package_rpm.sh
+              scripts/package_arch.sh
               ;;
             Windows)
               just build
-              # Not every computer has this file, and the app does not start without it.
-              vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
-              runtime=$("$vswhere" -latest -products '*' -find 'VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\vcruntime140.dll' | tail -1 | tr -d '\r')
-              cp "$runtime" .
-              7z a dist/snapfang-windows-x64.zip ./snapfang.exe ./vcruntime140.dll
+              pwsh -File scripts/package_windows.ps1
               ;;
           esac
 

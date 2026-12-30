@@ -1,0 +1,28 @@
+# shellcheck shell=bash disable=SC2034,SC2154
+# Run through scripts/package_arch.sh, which sets the variables.
+pkgname=snapfang
+pkgver=$VERSION
+pkgrel=$RELEASE
+pkgdesc="Take screenshots, mark them up, and record the screen"
+arch=(x86_64)
+url="https://github.com/dentolos19/snapfang"
+license=(MIT)
+options=(!debug !strip)
+depends=(dbus fontconfig freetype2 gcc-libs glibc harfbuzz libxcb libxkbcommon vulkan-icd-loader wayland)
+optdepends=(
+    "ffmpeg: record on X11, and play and trim recordings"
+    "glib2: move files to the trash"
+    "gnome-screenshot: take screenshots on GNOME"
+    "gpu-screen-recorder: record the screen"
+    "grim: take screenshots on Wayland"
+    "maim: take screenshots on X11"
+    "spectacle: take screenshots on KDE Plasma"
+    "vulkan-driver: draw the window"
+    "wf-recorder: record the screen on Wayland"
+    "wl-clipboard: copy screenshots on Wayland"
+    "xclip: copy screenshots on X11"
+)
+
+package() {
+    cp -a "$STAGE/." "$pkgdir"
+}

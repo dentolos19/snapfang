@@ -89,13 +89,23 @@ In the window, press `S`, `A`, `B`, `P`, `T`, `R`, or `C` for Select, Arrow, Box
 
 ### Canary Builds
 
-The [canary release](https://github.com/dentolos19/snapfang/releases/tag/canary) has the latest build for macOS on Apple silicon, and for Windows and Linux on x64. Run the `Canary Build` workflow to replace it.
+The [canary release](https://github.com/dentolos19/snapfang/releases/tag/canary) has the latest build for macOS on Apple silicon, and for Windows and Linux on x64. Run the `Canary Build` workflow to replace it. To update, install the newer file over the old one.
 
-The builds are not signed. On macOS, open the app once, then choose **Open Anyway** in System Settings under Privacy & Security. On Windows, unpack both files into one folder, open `snapfang.exe`, choose **More info**, then **Run anyway**.
+| System         | File                             | How to Install                                  |
+| -------------- | -------------------------------- | ----------------------------------------------- |
+| macOS          | `snapfang-macos-arm64.dmg`       | Open it and drag Snapfang into Applications     |
+| Windows        | `snapfang-windows-x64-setup.exe` | Run it, no administrator needed                 |
+| Debian, Ubuntu | `snapfang-linux-x64.deb`         | `sudo apt install ./snapfang-linux-x64.deb`     |
+| Fedora         | `snapfang-linux-x64.rpm`         | `sudo dnf install ./snapfang-linux-x64.rpm`     |
+| Arch Linux     | `snapfang-linux-x64.pkg.tar.zst` | `sudo pacman -U snapfang-linux-x64.pkg.tar.zst` |
+
+The Linux packages need Ubuntu 24.04, Debian 13, or newer. The `.zip` and `.tar.gz` files hold the same app without an installer. On Windows, unpack both files into one folder.
+
+The builds are not signed with paid certificates, so macOS and Windows warn about them. On macOS, open the app once, then choose **Open Anyway** in System Settings under Privacy & Security. On Windows, choose **More info**, then **Run anyway**.
 
 ### Installation on macOS
 
-Install the app into `/Applications` and the `snapfang` command into `~/.local/bin`. Run it again to update.
+Build the app and install it into `/Applications` and the `snapfang` command into `~/.local/bin`. Run it again to update.
 
 ```sh
 just install-app
