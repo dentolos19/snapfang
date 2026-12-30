@@ -35,6 +35,8 @@ install: build
     install -D -m 755 snapfang ~/.local/bin/snapfang
     install -D -m 644 packaging/linux/snapfang.desktop -t ~/.local/share/applications
     install -D -m 644 icon.svg ~/.local/share/icons/hicolor/scalable/apps/snapfang.svg
+    # Desktops trust an older index of the icons in this folder, and miss the new one, unless the folder is newer.
+    touch ~/.local/share/icons/hicolor
 
 # Creates the certificate that lets macOS recognize the app after an update. Its key stays in the login keychain.
 [macos]
