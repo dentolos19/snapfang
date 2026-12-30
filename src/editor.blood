@@ -488,7 +488,7 @@ pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
             s.learning = .None
             let keys = default_keys(std.os.target())
             for i in 0..MODES.len() {
-                if s.settings.locked_keys(std.os.target(), MODES[i]) is .None { s.settings.keys[i] = keys[i].clone() }
+                if !s.is_locked(MODES[i]) { s.settings.keys[i] = keys[i].clone() }
             }
             s.is_unsaved = true
         }
@@ -623,7 +623,7 @@ fn cell(s: State, mut v: ui.View<Msg>, i: u64) {
         v.row("top", ui.Box { gap: 4.0, align: .Center }) { mut v =>
             draw_icon(mut v, mode.icon(), 22.0, if mode.is_recording() { TALLY } else { INK })
             v.space()
-            if s.hotkeys.contains(mode) {
+            if s.has_key(mode) {
                 for cap in s.caps_for(i) { key_cap(mut v, cap) }
             } else if !s.has_keys {
                 key_cap(mut v, "snapfang ${mode.command()}")
@@ -890,7 +890,7 @@ fn menu_items(s: State, place: Place) -> Vec<MenuItem> {
         for i in 0..MODES.len() {
             if MODES[i] != mode { continue }
             items.push(MenuItem { label: mode.action_name(), msg: .Ask(.Capture(mode)) })
-            if s.settings.locked_keys(std.os.target(), mode) is .None { items.push(MenuItem { label: "Change Keys", msg: .Learn(i) }) }
+            if !s.is_locked(mode) { items.push(MenuItem { label: "Change Keys", msg: .Learn(i) }) }
         }
         return move items
     }

@@ -111,3 +111,17 @@ test "only GNOME offers the switch for its keys" {
         }
     }
 }
+
+test "the keys taken from GNOME show in place of the user's own" {
+    let s = State { is_on_gnome: true, hotkeys: [.Region, .Screen], desktop_keys: [(.Region, ["Ctrl", "Shift", "1"]), (.Screen, ["Ctrl", "Shift", "2"])] }
+    s.settings.gnome_keys = ["['<Shift><Super>s']", "@as []", "['<Ctrl><Shift><Alt>R']"]
+    assert s.caps_for(0) == ["Ctrl", "Shift", "1"] && !s.is_locked(.Region) && !s.has_key(.RecordRegion)
+    s.settings.has_system_keys = true
+    assert s.caps_for(0) == ["Shift", "Super", "S"] && s.is_locked(.Region)
+    // GNOME had no key for this one.
+    assert s.caps_for(1) == ["Ctrl", "Shift", "2"] && !s.is_locked(.Screen)
+    assert s.has_key(.RecordRegion) && s.caps_for(3) == ["Ctrl", "Alt", "Shift", "R"]
+    // Another desktop on the same computer reads the same settings.
+    s.is_on_gnome = false
+    assert s.caps_for(0) == ["Ctrl", "Shift", "1"] && !s.is_locked(.Region)
+}

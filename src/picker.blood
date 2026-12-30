@@ -31,7 +31,8 @@ fn update_picker(mut s: Picker, move msg: Pick, move cmds: ui.Cmds<Pick>) -> ui.
 
 fn draw_picker(s: Picker, mut v: ui.View<Pick>) {
     v.key(.Escape, ui.Mods {}, .Cancel)
-    let window = v.vp()
+    // Unlike `v.vp()`, these draw the picker again when the window gets another size, as it does in full screen.
+    let window = ui.Size { w: v.width(), h: v.height() }
     let (w, h) = (s.image.w, s.image.h)
     let scale = (window.w / w).min(window.h / h)
     let size = ui.Size { w: w * scale, h: h * scale }

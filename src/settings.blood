@@ -67,6 +67,14 @@ fn Settings.locked_keys(settings: Settings, os: std.os.Os, mode: Mode) -> Option
     .None
 }
 
+/// Whether a key of the system stands in for the user's own.
+fn State.is_locked(s: State, mode: Mode) -> bool {
+    s.settings.locked_keys(std.os.target(), mode) is .Some(_) || !s.gnome_caps(mode).is_empty()
+}
+
+/// Whether a key starts `mode` from any app.
+fn State.has_key(s: State, mode: Mode) -> bool { s.hotkeys.contains(mode) || !s.gnome_caps(mode).is_empty() }
+
 /// The keys that start one of `MODES` right now.
 fn Settings.keys_for(settings: Settings, os: std.os.Os, i: u64) -> Shortcut {
     settings.locked_keys(os, MODES[i]) ?? settings.keys[i].clone()
@@ -220,18 +228,19 @@ fn toggle(mut v: ui.View<Msg>, label: str, is_on: bool, move msg: Msg) {
 fn keys_row(s: State, mut v: ui.View<Msg>, i: u64) {
     let (mode, name) = (MODES[i], MODES[i].action_name())
     let is_learning = s.learning is .Some(at) && at == i
-    let is_locked = s.settings.locked_keys(std.os.target(), mode) is .Some(_)
+    let is_locked = s.is_locked(mode)
     v.row_ix(i, ui.Box { h: .Fixed { pt: PANEL_ROW }, gap: 10.0, align: .Center }) { mut v =>
         draw_icon(mut v, mode.icon(), 16.0, if mode.is_recording() { TALLY } else { INK })
         v.text("name", name, v.style(text_style(13.0, ui.FACE_REGULAR, INK)))
         v.space()
         if !s.has_keys {
+            if is_locked { draw_icon(mut v, .Lock, 13.0, MUTED) }
             v.row("keys", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
-                if s.hotkeys.contains(mode) { for cap in s.caps_for(i) { key_cap(mut v, cap) } } else { key_cap(mut v, "snapfang ${mode.command()}") }
+                if s.has_key(mode) { for cap in s.caps_for(i) { key_cap(mut v, cap) } } else { key_cap(mut v, "snapfang ${mode.command()}") }
             }
             return
         }
-        if !is_learning && !s.hotkeys.contains(mode) {
+        if !is_learning && !s.has_key(mode) {
             v.text("taken", "Taken by another app", v.style(text_style(11.0, ui.FACE_REGULAR, MUTED)))
         }
         if is_locked { draw_icon(mut v, .Lock, 13.0, MUTED) }

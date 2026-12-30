@@ -51,7 +51,7 @@ On GNOME, the same switch hands GNOME's own screenshot keys to Snapfang, whichev
 | Take a screenshot                 | Capture Screen |
 | Record a screencast interactively | Record Region  |
 
-These keys also start Snapfang when it is closed, so they stay until you turn the switch off, and then go back to what they were. Turn it off before you remove Snapfang, and off and on again after you move it. The key for a screenshot of a window stays with GNOME.
+The settings show them with a lock in place of your own keys, which keep working too. The keys of GNOME also start Snapfang when it is closed, so they stay until you turn the switch off, and then go back to what they were. Turn it off before you remove Snapfang, and off and on again after you move it. The key for a screenshot of a window stays with GNOME.
 
 While you take a page, scroll by less than the height of the area at a time. When Snapfang loses its place, it asks you to scroll back a little. **Auto** scrolls for you and stops at the end of the page. On macOS, first turn on Snapfang in System Settings under Privacy & Security > Accessibility. On Linux, it needs X11 and `xdotool`. Without **Auto**, Scroll needs nothing more than a screenshot does.
 

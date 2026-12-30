@@ -45,6 +45,16 @@ fn quoted_text(text: str) -> str { "\"${text.replace("\\", "\\\\").replace("\"",
 /// The command that starts `mode`, as a shell would read it.
 fn mode_command(program: str, mode: Mode) -> str { "'${program.replace("'", "'\\''")}' ${mode.command()}" }
 
+/// The key of GNOME that starts `mode` while Snapfang has it, or nothing.
+fn State.gnome_caps(s: State, mode: Mode) -> Vec<str> {
+    if !s.is_on_gnome || !s.settings.has_system_keys { return [] }
+    for i in 0..std.num.min(GNOME_KEYS.len(), s.settings.gnome_keys.len()) {
+        let keys = listed(s.settings.gnome_keys[i])
+        if GNOME_KEYS[i].1 == mode && !keys.is_empty() { return trigger_caps(keys[0]) }
+    }
+    []
+}
+
 /// Hands the keys of GNOME to `program`. Returns what they were, in the order of `GNOME_KEYS`.
 fn take_gnome_keys(program: str) -> Vec<str> needs { std.sys.Process } fails { Failed, std.sys.IoError } {
     let commands = listed(gsettings(["get", GNOME_COMMANDS, "custom-keybindings"])?)
