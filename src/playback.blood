@@ -1,4 +1,4 @@
-/// Plays recordings inside the window. macOS and Windows decode them in `native`, and FFmpeg does it on Linux.
+/// Plays recordings inside the window. macOS decodes them in `native`, and FFmpeg does it on Linux.
 namespace snapfang
 
 /// How many frames FFmpeg sends for each second. The saved video keeps all of its own.

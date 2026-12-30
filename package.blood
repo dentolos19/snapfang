@@ -3,7 +3,6 @@ Package {
     version: "0.1.0"
     entry: "snapfang.main"
     toolchain: "0.0.26"
-    windows: Windows { icon: "windows/icon.ico" }
     deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "image", source: .Blood }]
     ffi: Ffi {
         symbols: ["snapfang_*"]
@@ -21,14 +20,6 @@ Package {
                 "-I/usr/lib/dbus-1.0/include",
             ]
             libs: ["optional=dbus-1"]
-        }
-        windows: Link {
-            c_sources: ["native/tray_win.c", "native/video_win.c"]
-            c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS", "-Wall", "-Wextra"]
-            libs: ["shell32", "user32", "gdi32", "ole32", "d3d11", "dxgi", "dxguid", "mfplat", "mfreadwrite", "mfuuid"]
-            // The first keeps Windows from opening a terminal beside the app. Some editions come without Media Foundation,
-            // and the app only starts there when the others are loaded on their first use.
-            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS", "-Wl,/DELAYLOAD:mfplat.dll", "-Wl,/DELAYLOAD:mfreadwrite.dll"]
         }
     }
 }

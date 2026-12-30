@@ -11,14 +11,14 @@ A camera viewfinder in a dark room. The screenshot is the only bright thing in t
 - **Filmstrip**: The last eight screenshots and recordings on the left, newest first. Recordings have a play sign. It appears with the second one, and a click opens one again.
 - **Dock**: Annotation tools and colors, floating below the screenshot. The first letter of a tool picks it, and in narrow windows the tools show only their icons. For a recording it holds Play or Pause, the two handles of the trim with a white dot where the video is, and Trim.
 
-macOS draws its window buttons over the bar, so the bar is 52 points high and its content starts to the right of them there. On the other systems the window keeps its own title bar above the bar.
+macOS draws its window buttons over the bar, so the bar is 52 points high and its content starts to the right of them there. On Linux the window keeps its own title bar above the bar.
 
 ## Logo
 
 The corners of a viewfinder, with the top two drawn as fangs. The fangs are white, the bottom corners are orange, and the background is the color of the bars.
 
 - [`icon.svg`](icon.svg) is the source. Everything below is made from it, so change them together.
-- [`macos/icon.icns`](macos/icon.icns) holds the logo at 824 of 1024 pixels, the size macOS expects. [`windows/icon.ico`](windows/icon.ico) and [`banner.png`](banner.png) use it as it is.
+- [`macos/icon.icns`](macos/icon.icns) holds the logo at 824 of 1024 pixels, the size macOS expects. [`banner.png`](banner.png) uses it as it is.
 - `logo_covers` in [`native/tray.h`](native/tray.h) repeats its shape for the tray.
 
 ## Region Picker
@@ -27,7 +27,7 @@ A frozen picture of the display covers the whole display. Dragging lights up the
 
 ## Tray
 
-- The icon is the logo in one color, and a red dot while recording. It takes the color of the menu bar on macOS, and is orange on the other systems. macOS also shows the elapsed time beside it, and the other systems show it on hover.
+- The icon is the logo in one color, and a red dot while recording. It takes the color of the menu bar on macOS, and is orange on Linux. macOS also shows the elapsed time beside it, and Linux shows it on hover.
 - The menu lists the five actions, Show Snapfang, and Quit Snapfang. While recording it holds only Stop Recording and Quit Snapfang, and while a page is scrolled only Finish Scroll, Cancel Scroll, and Quit Snapfang.
 
 ## Recording Controls
@@ -55,7 +55,7 @@ A small card in the bottom right corner with the capture, what happened to it, a
 - A recording plays where its picture is, from one handle to the other. Whatever the user does pauses it, and Play goes on from there. Moving a handle starts over.
 - A trim is a new video beside the original, as a crop is a new screenshot.
 - Undo takes back the last change to the marks. On a screenshot without changes it opens the one before it, and it never deletes a screenshot. It also brings back the screenshot that was deleted last.
-- Deleting does not ask first. Files go to the Trash, or the Recycle Bin on Windows, and the menu says so.
+- Deleting does not ask first. Files go to the Trash, and the menu says so.
 - The window also hides while recording, unless nothing else can stop it.
 - Closing the window leaves the app in the tray. Without a tray it quits.
 

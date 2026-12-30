@@ -77,9 +77,7 @@ fn open_overlay(frame: ui.Rect) -> ui.Window needs { ui.WindowHost } {
         let _ = ui.WindowHost.toggle_fullscreen(window.host_handle())
         return move window
     }
-    // macOS gives a panel the keyboard without leaving the app in front, and Windows does not.
-    let focus: ui.PanelFocus = if std.os.target() is .MacOs { .NonActivating } else { .Activating }
-    let window = ui.Window.open(frame.w, frame.h, "Snapfang", .Dark, .FloatingPanel { start_hidden: true, focus })
+    let window = ui.Window.open(frame.w, frame.h, "Snapfang", .Dark, .FloatingPanel { start_hidden: true, focus: .NonActivating })
     let _ = window.set_window_level(.ScreenSaver)
     let _ = window.set_panel_origin(frame.x, frame.y)
     move window

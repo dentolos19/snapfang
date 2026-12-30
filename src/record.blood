@@ -1,4 +1,4 @@
-/// Records the screen to a video until it is told to stop: in `native` on Windows, and otherwise with a tool beside the app.
+/// Records the screen to a video until it is told to stop, with a tool beside the app.
 namespace snapfang
 
 /// Runs a recorder until it reads `q`, its input closes, or the recorder ends by itself.
@@ -37,8 +37,8 @@ fn push_ffmpeg_encoder(mut command: Vec<str>, encoder: str) {
 }
 
 /// Which part of the screen to record. None is all of it.
-/// Windows and X11 count in pixels, macOS and Wayland in points. macOS and Windows also count from the main display,
-/// so they take `whole`, the display on which the part was chosen. Linux leaves it empty.
+/// X11 counts in pixels, macOS and Wayland in points. macOS also counts from the main display, so it takes `whole`,
+/// the display on which the part was chosen. Linux leaves it empty.
 fn record_area(os: std.os.Os, is_wayland: bool, whole: ui.Rect, part: Option<Selection>) -> Option<ui.Rect> {
     let .Some(chosen) = part else { return if whole.w > 0.0 { .Some(whole) } else { .None } }
     let area = if os is .MacOs || is_wayland { chosen.points } else { chosen.pixels }
@@ -47,7 +47,7 @@ fn record_area(os: std.os.Os, is_wayland: bool, whole: ui.Rect, part: Option<Sel
     .Some(ui.Rect.new((whole.x + area.x).floor(), (whole.y + area.y).floor(), w, h))
 }
 
-/// The command that records to `path` until `q` is written to it. `tool` and `encoder` are only read on Linux, and Windows needs none.
+/// The command that records to `path` until `q` is written to it. `tool` and `encoder` are only read on Linux.
 pub fn record_command(os: std.os.Os, tool: str, encoder: str, area: Option<ui.Rect>, path: str) -> Vec<str> {
     let at = area ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
     let (x, y, w, h) = (at.x.to_i64(), at.y.to_i64(), at.w.to_i64(), at.h.to_i64())
@@ -127,32 +127,13 @@ fn is_reading(mut child: std.sys.PipeChild) -> bool needs { std.sys.Process } {
     } catch { std.sys.IoError { .. } => false }
 }
 
-/// What Windows says when a part of it is missing.
-const NOT_INSTALLED: i32 = -2147024770
-
-/// Ends the recording or trim in `native` and waits for its file.
-fn finish_job(what: str) needs { TraySys } fails { Failed } {
-    match TraySys.job_stop() {
-        0 => {}
-        NOT_INSTALLED => fail Failed { message: "Install the Media Feature Pack in the optional features of Windows." }
-        code => fail Failed { message: "The $what failed with error $code of Windows." }
-    }
-}
-
 /// Records until the user stops it, and returns the path of the video.
 /// `turn` runs the window once and returns whether to go on.
 pub fn record(area: Option<ui.Rect>, turn: |u64| -> bool) -> str
-    needs { TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process }
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process }
     fails { Failed, std.sys.IoError }
 {
     let path = new_path(if std.os.target() is .MacOs { "mov" } else { "mp4" })?
-    if std.os.target() is .Windows {
-        let at = area ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
-        TraySys.record_start(path, at.x.to_i32(), at.y.to_i32(), at.w.to_i32(), at.h.to_i32())
-        let _ = run_beside(1000, turn) { TraySys.job_is_running() != 0 }
-        finish_job("recording")?
-        return move path
-    }
     let tool = recorder()?
     let encoder = if tool == "ffmpeg" || tool == "wf-recorder" { available_h264_encoder() } else { "libx264" }
     let command = std.sys.argv_command(record_command(std.os.target(), tool, encoder, area, path))

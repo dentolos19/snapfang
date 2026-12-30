@@ -45,26 +45,14 @@ fn login_entry(os: std.os.Os, program: str) -> str {
     "[Desktop Entry]\nType=Application\nName=Snapfang\nExec=\"$path\" $TRAY_COMMAND\n"
 }
 
-/// Windows keeps the same in the registry. Without a program, this removes it.
-fn login_command(program: Option<str>) -> Vec<str> {
-    let key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
-    match program {
-        .Some(path) => ["reg", "add", key, "/v", "Snapfang", "/t", "REG_SZ", "/d", "\"$path\" $TRAY_COMMAND", "/f"]
-        .None => ["reg", "delete", key, "/v", "Snapfang", "/f"]
-    }
-}
-
 /// Makes the system start this Snapfang when the user signs in, or stop doing so.
 fn start_at_login(is_on: bool)
-    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs }
     fails { Failed, std.sys.IoError }
 {
     let os = std.os.target()
     if !is_on {
-        if os is .Windows {
-            // This also fails when the user already removed it, which is fine.
-            let _ = std.sys.Process.run_status(std.sys.argv_command(login_command(.None)))?
-        } else if std.sys.Fs.exists(login_file(os)?)? {
+        if std.sys.Fs.exists(login_file(os)?)? {
             std.sys.Fs.remove(login_file(os)?)?
         }
         return
@@ -74,11 +62,6 @@ fn start_at_login(is_on: bool)
     }
     // macOS runs a downloaded app from a copy that is gone later, until the user moves it.
     if program.contains("/AppTranslocation/") { fail Failed { message: "Move Snapfang to the Applications folder first." } }
-    if os is .Windows {
-        let output = std.sys.Process.run_status(std.sys.argv_command(login_command(.Some(program))))?
-        if !(output.status is .Code { code: 0 }) { fail Failed { message: "Windows refused to start Snapfang by itself." } }
-        return
-    }
     let path = login_file(os)?
     std.sys.Fs.make_dir_all(std.path.parent(path) ?? "")?
     std.sys.Fs.write_atomic(path, login_entry(os, program))?

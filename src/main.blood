@@ -83,11 +83,10 @@ fn retreat(mut window: ui.Window, mut s: State) needs { ui.WindowHost } {
 /// Runs the main window and the tray once. Returns whether the app goes on.
 fn step(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State) -> bool needs { TraySys, ui.WindowHost } {
     // Nobody sees a hidden window, so it can rest longer. Keys still wake it at once,
-    // except those of Windows itself and of X11, which come through the tray.
-    let os = std.os.target()
+    // except those of X11, which come through the tray.
     let wait_ms: u64 = if s.is_visible || s.recording is .Some(_) || s.scroll is .Some(_) {
         12
-    } else if (os is .Windows && s.settings.has_system_keys) || (os is .Linux && s.has_keys) { 16 } else { 100 }
+    } else if std.os.target() is .Linux && s.has_keys { 16 } else { 100 }
     step_within(mut window, mut scene, mut s, wait_ms)
 }
 
@@ -132,16 +131,6 @@ fn capture_shot(mut s: State, mode: Mode, display: Option<ui.DisplayMetrics>, ex
     .None
 }
 
-/// The display in the units of the desktop: points on macOS and pixels on Windows. Linux leaves it empty.
-fn desktop_area(display: Option<ui.DisplayMetrics>) -> ui.Rect needs { TraySys, std.sys.Process } fails { Failed, std.sys.IoError } {
-    if std.os.target() is .Windows && display is .Some(at) {
-        let frame = at.frame_rect()
-        // The corner is already in pixels, the size is not.
-        return ui.Rect.new(frame.x, frame.y, (frame.w * at.scale).round(), (frame.h * at.scale).round())
-    }
-    display_area(display)?
-}
-
 /// Records `part` or the whole display until the user stops it. Returns whether the app goes on.
 fn record_screen(
     mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, display: Option<ui.DisplayMetrics>, part: Option<Selection>,
@@ -150,7 +139,7 @@ fn record_screen(
 {
     let is_open = true
     s.notice = try {
-        let area = record_area(std.os.target(), is_wayland(), desktop_area(display)?, part)
+        let area = record_area(std.os.target(), is_wayland(), display_area(display)?, part)
         let controls = open_controls(display, part)
         defer { for i in 0..controls.len() { controls[i].close() } }
         // With nothing else to stop it, a recording needs the Stop button in the window.
@@ -192,7 +181,7 @@ fn scroll_screen(
     let is_open = step_within(mut window, mut scene, mut s, 0)
     s.request = .None
     if !is_open { return false }
-    let whole = try { desktop_area(display)? } catch {
+    let whole = try { display_area(display)? } catch {
         Failed { message } => { s.notice = message; return true }
         std.sys.IoError { path, kind, .. } => { s.notice = "The display could not be found: $kind $path"; return true }
     }
@@ -379,7 +368,7 @@ fn delete_shot(mut s: State) needs { TraySys, std.sys.Fs, std.sys.Process } {
     s.notice = try {
         for file in files { trash(file)? }
         s.delete_shot()
-        if files.is_empty() { "Deleted. Undo brings it back." } else { "Moved to the ${trash_name()}." }
+        if files.is_empty() { "Deleted. Undo brings it back." } else { "Moved to the Trash." }
     } catch {
         Failed { message } => message,
         std.sys.IoError { path, kind, .. } => "The file could not be deleted: $kind $path",
@@ -396,19 +385,17 @@ fn bind_keys(mut window: ui.Window, mut s: State) needs { TraySys, ui.WindowHost
     if os is .Linux { s.hotkeys = bind_x11_keys(s.settings, false); return }
     for i in 0..MODES.len() {
         let keys = s.settings.keys_for(os, i)
-        // Windows never gives its own to an app that asks this way, so they come through the tray.
-        let is_from_tray = os is .Windows && s.settings.locked_keys(os, MODES[i]) is .Some(_)
-        if is_from_tray || window.register_hotkey(hotkey_id(i), keys.code, keys.mods_held()) { s.hotkeys.push(MODES[i]) }
+        if window.register_hotkey(hotkey_id(i), keys.code, keys.mods_held()) { s.hotkeys.push(MODES[i]) }
     }
 }
 
 /// Lets Escape cancel from any app while a page is scrolled, because the controls never have the keyboard.
 fn bind_escape(mut window: ui.Window, s: State, is_on: bool) needs { TraySys, ui.WindowHost } {
-    let (os, id) = (std.os.target(), hotkey_id(MODES.len()))
-    if os is .Linux {
+    let id = hotkey_id(MODES.len())
+    if std.os.target() is .Linux {
         if s.has_keys { let _ = bind_x11_keys(s.settings, is_on) }
     } else if is_on {
-        let _ = window.register_hotkey(id, if os is .MacOs { 53u32 } else { 0x1Bu32 }, ui.Mods {})
+        let _ = window.register_hotkey(id, 53u32, ui.Mods {})
     } else {
         let _ = window.unregister_hotkey(id)
     }
@@ -569,7 +556,6 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
         start = .None
     } else if !args.is_empty() {
         let .Some(mode) = parse_mode(args[0]) else {
-            provide { TraySys } { TraySys.open_terminal() }
             std.sys.Stdio.write_out(USAGE)?
             return
         }

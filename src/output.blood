@@ -26,8 +26,7 @@ pub fn copy_png(png: Vec<u8>)
 
 /// Where screenshots and recordings go. Creates it when it is missing.
 fn folder() -> str needs { std.sys.Env, std.sys.Fs } fails { Failed, std.sys.IoError } {
-    let variable = if std.os.target() is .Windows { "USERPROFILE" } else { "HOME" }
-    let .Some(home) = std.sys.Env.var(variable) else { fail Failed { message: "$variable is not set." } }
+    let .Some(home) = std.sys.Env.var("HOME") else { fail Failed { message: "HOME is not set." } }
     let folder = std.path.join(std.path.join(home, "Pictures"), "Snapfang")
     std.sys.Fs.make_dir_all(folder)?
     move folder
@@ -55,9 +54,6 @@ pub fn save_png(png: Vec<u8>) -> str
     move path
 }
 
-/// What the user knows the Trash as.
-fn trash_name() -> str { if std.os.target() is .Windows { "Recycle Bin" } else { "Trash" } }
-
 /// Moves a file to where the user can still get it back. One that is already gone is fine.
 fn trash(path: str) needs { TraySys, std.sys.Fs, std.sys.Process } fails { Failed, std.sys.IoError } {
     if !std.sys.Fs.exists(path)? { return }
@@ -66,5 +62,5 @@ fn trash(path: str) needs { TraySys, std.sys.Fs, std.sys.Process } fails { Faile
     } else {
         TraySys.trash(path) != 0
     }
-    if !is_moved { fail Failed { message: "${std.path.file_name(path) ?? path} could not be moved to the ${trash_name()}." } }
+    if !is_moved { fail Failed { message: "${std.path.file_name(path) ?? path} could not be moved to the Trash." } }
 }

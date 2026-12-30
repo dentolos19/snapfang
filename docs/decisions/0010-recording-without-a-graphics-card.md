@@ -1,6 +1,6 @@
 # 0010. Recording on Windows Without `ddagrab`
 
-- Status: Superseded by 0016
+- Status: Superseded by 0016 and 0020
 - Date: 2026-12-30
 
 ## Context

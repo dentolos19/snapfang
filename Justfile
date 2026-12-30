@@ -8,14 +8,8 @@ dotenv_file := if environment == "" { ".env" } else { ".env." + environment }
 # Signs the macOS app. "-" signs without a certificate, for a build machine.
 identity := "Snapfang"
 
-[unix]
 setup:
     blood toolchain install 0.0.26
-    blood pkg fetch
-
-# Blood cannot install toolchains on Windows yet, so its installer has to provide 0.0.26.
-[windows]
-setup:
     blood pkg fetch
 
 [positional-arguments]
@@ -23,7 +17,7 @@ start *args:
     @blood run snapfang.main "$@"
 
 build:
-    blood build snapfang.main --release -o snapfang{{ if os() == "windows" { ".exe" } else { "" } }}
+    blood build snapfang.main --release -o snapfang
 
 # Installs the app for the current user.
 [macos]
@@ -41,14 +35,6 @@ install: build
     install -D -m 755 snapfang ~/.local/bin/snapfang
     install -D -m 644 packaging/linux/snapfang.desktop -t ~/.local/share/applications
     install -D -m 644 icon.svg ~/.local/share/icons/hicolor/scalable/apps/snapfang.svg
-
-# Installs the app for the current user.
-[windows]
-install: build
-    # The same places as the installer in packaging/windows, so either one updates the other.
-    mkdir -p "$LOCALAPPDATA/Programs/Snapfang"
-    cp snapfang.exe "$LOCALAPPDATA/Programs/Snapfang/"
-    powershell -NoProfile -Command '$ErrorActionPreference = "Stop"; $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Snapfang.lnk"); $link.TargetPath = "$env:LOCALAPPDATA\Programs\Snapfang\snapfang.exe"; $link.Save()'
 
 # Creates the certificate that lets macOS recognize the app after an update. Its key stays in the login keychain.
 [macos]

@@ -6,7 +6,7 @@ Capture whatever is on the screen, mark it up, and share it, in the same way on 
 
 ## Users
 
-People who explain things with pictures and short videos, and who switch between macOS, Windows, and Linux.
+People who explain things with pictures and short videos, and who switch between macOS and Linux.
 
 ## Core Features
 
@@ -25,15 +25,16 @@ People who explain things with pictures and short videos, and who switch between
 
 ## Scope
 
-- Captures and recordings show the display the pointer is on. On Windows, recordings use Desktop Duplication on any graphics card, falling back to GDI in virtual machines or remote sessions where frames can be missed.
+- Captures and recordings show the display the pointer is on.
 - With several displays, Linux captures and recordings contain all of them.
 - Linux cannot hide a window from recorders. The controls appear there only when they fit outside the recorded region, and otherwise the tray stops the recording.
 - A scrolled page goes straight down and is at most 16,384 pixels high. Pages with videos or other moving parts may not join.
-- Snapfang scrolls by itself on Windows, on macOS with the Accessibility permission, and on Linux with X11 and `xdotool`. Elsewhere only the user scrolls.
-- On Linux with X11, the keys work like on macOS and Windows. With Wayland, they are set in the system settings, because apps cannot ask for them there.
+- Snapfang scrolls by itself on macOS with the Accessibility permission, and on Linux with X11 and `xdotool`. Elsewhere only the user scrolls.
+- On Linux with X11, the keys work like on macOS. With Wayland, they are set in the system settings, because apps cannot ask for them there.
 
 ### Out of Scope
 
+- Windows. See [0020](docs/decisions/0020-without-windows.md).
 - Recording sound or the camera, and pausing a recording.
 - Editing videos beyond trimming them.
 - Browsing or deleting files from earlier launches. They are in `Pictures/Snapfang`.

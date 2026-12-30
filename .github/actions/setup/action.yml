@@ -22,18 +22,7 @@ runs:
         echo "BLOOD_CC=clang-19" >> "$GITHUB_ENV"
 
     - name: Setup Blood
-      if: runner.os != 'Windows'
       uses: anomalyco/blood/.github/actions/setup-blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d # v0.0.26
-
-    # Blood's own action does not support Windows yet.
-    - name: Setup Blood on Windows
-      if: runner.os == 'Windows'
-      shell: pwsh
-      run: |
-        $installer = "$env:RUNNER_TEMP\install.ps1"
-        Invoke-WebRequest https://raw.githubusercontent.com/anomalyco/blood/5e39bf1df33b6f948a10ad29dc8060682bf0233d/tools/install/install.ps1 -OutFile $installer
-        & $installer -Version 0.0.26 -NoPathUpdate
-        "$env:LOCALAPPDATA\Programs\Blood\bin" >> $env:GITHUB_PATH
 
     - name: Install Dependencies
       shell: bash

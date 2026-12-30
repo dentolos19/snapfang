@@ -82,7 +82,7 @@ fn open_capsule(at: ui.DisplayMetrics, width: f32, spot: ui.canvas.Pt, is_beside
         left: if off_center < -width / 2.0 { margin } else { none }, right: if off_center > width / 2.0 { margin } else { none },
     }
     let window = open_panel(at, "Snapfang Controls", ui.Size { w: width, h: CONTROLS_HEIGHT }, spot, edge)
-    // Older Windows cannot hide a window from recorders, and only layers stay where they are put on Wayland.
+    // Linux cannot hide a window from recorders, and only layers stay where they are put on Wayland.
     let is_kept_out = if std.os.target() is .Linux { !is_wayland() || window.uses_layer_shell() } else { window.set_screen_share_private(true) || is_beside }
     if !is_kept_out { window.close(); return [] }
     window.set_visible(true)

@@ -42,22 +42,14 @@ fn default_keys(os: std.os.Os) -> Vec<Shortcut> {
     [Shortcut { code: if os is .MacOs { MAC_DIGITS[i] } else { 0x31u32 + i.to_u32() }, name: "${i + 1}", mods } for i in 0..MODES.len()]
 }
 
-/// The screenshot keys of the system itself, and what Snapfang does instead. The first ones for a mode are shown.
+/// The screenshot keys of the system itself, and what Snapfang does instead.
 fn system_keys(os: std.os.Os) -> Vec<(Shortcut, Mode)> {
-    match os {
-        .MacOs => [
-            (Shortcut { code: 20u32, name: "3", mods: 3u32 }, .Screen),
-            (Shortcut { code: 21u32, name: "4", mods: 3u32 }, .Region),
-            (Shortcut { code: 23u32, name: "5", mods: 3u32 }, .RecordRegion),
-        ]
-        .Windows => [
-            (Shortcut { code: 0x53u32, name: "S", mods: 10u32 }, .Region),
-            (Shortcut { code: 0x2Cu32, name: "Print Screen", mods: 0u32 }, .Region),
-            (Shortcut { code: 0x2Cu32, name: "Print Screen", mods: 8u32 }, .Screen),
-            (Shortcut { code: 0x52u32, name: "R", mods: 10u32 }, .RecordRegion),
-        ]
-        _ => []
-    }
+    if !(os is .MacOs) { return [] }
+    [
+        (Shortcut { code: 20u32, name: "3", mods: 3u32 }, .Screen),
+        (Shortcut { code: 21u32, name: "4", mods: 3u32 }, .Region),
+        (Shortcut { code: 23u32, name: "5", mods: 3u32 }, .RecordRegion),
+    ]
 }
 
 /// The keys of the system that stand in for the user's own.
@@ -81,12 +73,11 @@ fn pressed_keys(os: std.os.Os, event: ui.engine.HostEvent) -> Option<Shortcut> {
     // macOS numbers its keys by their place, which only the event knows. Linux saves the KeySym of X11.
     if key >= 0xF704u32 && key <= 0xF70Fu32 {
         let n = key - 0xF703u32
-        let code = match os { .Windows => 0x6Fu32 + n, .Linux => 0xFFBDu32 + n, _ => event.b.to_u32() }
+        let code = if os is .Linux { 0xFFBDu32 + n } else { event.b.to_u32() }
         return .Some(Shortcut { code, name: "F$n", mods })
     }
     let is_letter = key >= 97u32 && key <= 122u32
-    let is_plain = is_letter || (key >= 48u32 && key <= 57u32)
-    if (mods & 13u32) == 0u32 || key <= 32u32 || key == 127u32 || key >= 0xF700u32 || (os is .Windows && !is_plain) { return .None }
+    if (mods & 13u32) == 0u32 || key <= 32u32 || key == 127u32 || key >= 0xF700u32 { return .None }
     // Only up to here is a KeySym the same as its character.
     if os is .Linux && key > 0xFFu32 { return .None }
     let upper = if is_letter { key - 32u32 } else { key }
@@ -185,8 +176,7 @@ fn settings_panel(s: State, mut v: ui.View<Msg>) {
             toggle(mut v, "Show a pop-up after a capture", s.settings.is_popup_shown, .Flip(.ShowPopup))
             toggle(mut v, "Start in the ${tray_name()} when you sign in", s.settings.is_at_login, .Flip(.AtLogin))
             if !system_keys(std.os.target()).is_empty() {
-                let keys = if std.os.target() is .MacOs { "Cmd + Shift + 3, 4, and 5 from macOS" } else { "Print Screen and Win + Shift + S from Windows" }
-                toggle(mut v, "Take over $keys", s.settings.has_system_keys, .Flip(.SystemKeys))
+                toggle(mut v, "Take over Cmd + Shift + 3, 4, and 5 from macOS", s.settings.has_system_keys, .Flip(.SystemKeys))
             }
             v.rect("line", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(HAIRLINE)) }), h: .Fixed { pt: 1.0 } })
             v.row("keys", ui.Box { h: .Fixed { pt: PANEL_ROW }, align: .Center }) { mut v =>

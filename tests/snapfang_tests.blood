@@ -39,15 +39,13 @@ test "crop stays inside the image and refuses an empty area" {
 }
 
 test "every system's commands end in the file" {
-    // Windows records without a command.
-    for os in [std.os.Os.MacOs, std.os.Os.Windows, std.os.Os.Linux] {
+    for os in [std.os.Os.MacOs, std.os.Os.Linux] {
         for tool in ["spectacle", "gnome-screenshot", "grim", "maim"] {
             let argv = capture_command(os, tool, ui.Rect.new(0.0, 0.0, 10.0, 10.0), "/tmp")
             assert argv[argv.len() - 1] == "/tmp/capture.png"
         }
         for tool in ["gpu-screen-recorder", "wf-recorder", "ffmpeg"] {
             for area in [Option<ui.Rect>.None, .Some(ui.Rect.new(8.0, 6.0, 20.0, 10.0))] {
-                if os is .Windows { continue }
                 let argv = record_command(os, tool, "libx264", area, "/tmp/video.mp4")
                 assert argv[argv.len() - 1] == "/tmp/video.mp4"
                 // An option without its value would swallow the path.
@@ -305,7 +303,6 @@ test "a video goes on where it was paused, and anything the user does pauses it"
 }
 
 test "every frame that FFmpeg writes is shown at its time" {
-    if std.os.target() is .Windows { return }
     provide { std.sys.Host } {
         let (shown, last): (str, f32) = ("", 0.0)
         play_ffmpeg(["/bin/sh", "-c", "printf aaaabbbb; sleep 0.1; printf ccccd"], 2.0, 4) { at, pixels =>
@@ -323,7 +320,6 @@ test "every frame that FFmpeg writes is shown at its time" {
 
 test "the video commands end in the file, and FFmpeg's length is read" {
     let clip = Clip { path: "/tmp/in.mp4", seconds: 9.0, start: 1.5, end: 4.0 }
-    // Windows does all of this without a command.
     for os in [std.os.Os.MacOs, std.os.Os.Linux] {
         let peeked = peek_command(os, clip.path, 1.5, "/tmp/frame.png")
         assert peeked[peeked.len() - 1] == "/tmp/frame.png"
@@ -348,7 +344,7 @@ test "the video commands end in the file, and FFmpeg's length is read" {
 }
 
 test "a video that cannot be read opens as a blank picture" {
-    provide { std.sys.Host, TraySys } {
+    provide { std.sys.Host } {
         let shot = open_video("/snapfang/gone.mp4")
         assert shot.image.w == 640u32 && shot.clip is .Some(clip) && clip.seconds == 0.0 && !clip.is_trimmed()
     }
@@ -421,15 +417,13 @@ test "text is kept only when something was typed" {
 }
 
 test "the keys of the system start what they are known for" {
-    assert system_keys_text(.MacOs) == "1 20 3\n0 21 3\n3 23 3\n"
-    assert system_keys_text(.Windows) == "0 83 10\n0 44 0\n1 44 8\n3 82 10\n"
-    assert system_keys_text(.Linux).is_empty()
+    assert keys_text(system_keys(.MacOs)) == "1 20 3\n0 21 3\n3 23 3\n"
+    assert system_keys(.Linux).is_empty()
     let settings = Settings { has_system_keys: true }
-    for (os, names) in [(std.os.Os.MacOs, ["4", "3", settings.keys[2].name.clone(), "5", "5"]), (std.os.Os.Windows, ["S", "Print Screen", settings.keys[2].name.clone(), "R", "5"])] {
-        for i in 0..MODES.len() { assert settings.keys_for(os, i).name == names[i] }
-        // Recording the whole screen and scrolling have no keys of the system.
-        assert settings.locked_keys(os, .Region) is .Some(_) && settings.locked_keys(os, .Record) is .None && settings.locked_keys(os, .Scroll) is .None
-    }
+    let names = ["4", "3", settings.keys[2].name.clone(), "5", "5"]
+    for i in 0..MODES.len() { assert settings.keys_for(.MacOs, i).name == names[i] }
+    // Recording the whole screen and scrolling have no keys of the system.
+    assert settings.locked_keys(.MacOs, .Region) is .Some(_) && settings.locked_keys(.MacOs, .Record) is .None && settings.locked_keys(.MacOs, .Scroll) is .None
     assert settings.keys_for(.Linux, 0).name == settings.keys[0].name
     settings.has_system_keys = false
     assert settings.locked_keys(.MacOs, .Region) is .None && settings.keys_for(.MacOs, 0).name == "1"
@@ -481,11 +475,8 @@ test "a part is recorded in the units and from the corner each recorder uses" {
     assert record_area(.MacOs, false, whole, .Some(part)) == .Some(ui.Rect.new(-1270.0, 120.0, 150.0, 100.0))
     assert record_area(.Linux, true, origin, .Some(part)) == .Some(ui.Rect.new(10.0, 20.0, 150.0, 100.0))
     assert record_area(.Linux, false, origin, .Some(part)) == .Some(ui.Rect.new(20.0, 40.0, 302.0, 200.0))
-    assert record_area(.Windows, false, origin, .Some(part)) == .Some(ui.Rect.new(20.0, 40.0, 302.0, 200.0))
     assert record_area(.MacOs, false, whole, .None) == .Some(whole)
-    assert record_area(.Windows, false, origin, .None) is .None
-    assert record_area(.Windows, false, whole, .Some(part)) == .Some(ui.Rect.new(-1260.0, 140.0, 302.0, 200.0))
-    assert record_area(.Windows, false, whole, .None) == .Some(whole)
+    assert record_area(.Linux, false, origin, .None) is .None
 }
 
 test "the controls stay out of what is recorded" {
@@ -564,21 +555,18 @@ test "keys are saved as each system numbers them, and only with more than Shift"
     // Ctrl + Shift + K on a Mac, where the event says which key it is.
     let mac = pressed_keys(.MacOs, key_event(107u32, 40, 10u32))
     assert mac is .Some(keys) && keys.code == 40u32 && keys.name == "K" && keys.mods == 10u32
-    let windows = pressed_keys(.Windows, key_event(107u32, 37, 10u32))
-    assert windows is .Some(keys) && keys.code == 0x4Bu32
     // A held key repeats, which is no modifier.
-    assert pressed_keys(.Windows, key_event(53u32, 6, 24u32)) is .Some(keys) && keys.code == 0x35u32 && keys.mods == 8u32
+    assert pressed_keys(.MacOs, key_event(53u32, 23, 24u32)) is .Some(keys) && keys.code == 23u32 && keys.mods == 8u32
     assert pressed_keys(.MacOs, key_event(0xF708u32, 96, 0u32)) is .Some(keys) && keys.code == 96u32 && keys.name == "F5"
-    assert pressed_keys(.Windows, key_event(0xF70Fu32, 88, 0u32)) is .Some(keys) && keys.code == 0x7Bu32 && keys.name == "F12"
     // Escape, Space, Shift alone, and an arrow.
     for (key, mods) in [(27u32, 8u32), (32u32, 8u32), (107u32, 2u32), (0xF700u32, 8u32)] {
         assert pressed_keys(.MacOs, key_event(key, 0, mods)) is .None
     }
-    assert default_keys(.Windows)[3].code == 0x34u32 && default_keys(.MacOs)[3].code == 21u32
+    assert default_keys(.Linux)[3].code == 0x34u32 && default_keys(.MacOs)[3].code == 21u32
     // 22 is 6 on a Mac.
-    assert default_keys(.MacOs)[4].code == 23u32 && default_keys(.Windows)[4].code == 0x35u32 && default_keys(.Linux)[4].code == 0x35u32
-    // Blood calls Ctrl on Windows and Linux what it calls Cmd on a Mac.
-    for os in [std.os.Os.MacOs, std.os.Os.Windows, std.os.Os.Linux] {
+    assert default_keys(.MacOs)[4].code == 23u32 && default_keys(.Linux)[4].code == 0x35u32
+    // Blood calls Ctrl on Linux what it calls Cmd on a Mac.
+    for os in [std.os.Os.MacOs, std.os.Os.Linux] {
         let caps = default_keys(os)[0].caps(os)
         assert caps.len() == 3 && caps[0] == "Ctrl" && caps[1] == "Shift" && caps[2] == "1"
     }
@@ -602,7 +590,7 @@ test "keys on Linux are saved as X11 names them" {
     assert are_keys_usable(.Linux, keys) && !are_keys_usable(.Linux, default_keys(.MacOs)) && are_keys_usable(.MacOs, default_keys(.MacOs))
     assert !are_keys_usable(.Linux, [])
     assert has_global_keys(.Linux, true) && !has_global_keys(.Linux, false)
-    assert has_global_keys(.MacOs, false) && has_global_keys(.Windows, false)
+    assert has_global_keys(.MacOs, false)
 }
 
 test "X11 offers keys to change, and Wayland shows the commands" {
@@ -657,7 +645,6 @@ test "keys of X11 start a capture, but not while new ones are chosen" {
 test "the settings survive a restart, and a damaged file means the defaults" {
     provide { std.sys.Env.Test, std.sys.MemFs } {
         std.sys.Env.Test.set("XDG_CONFIG_HOME", "/settings")
-        std.sys.Env.Test.set("APPDATA", "/settings")
         assert load_settings().is_popup_shown && load_settings().keys[0].name == "1"
         let settings = Settings { is_hidden_for_region: false, is_popup_shown: false, is_at_login: true }
         settings.keys[2] = Shortcut { code: 96u32, name: "F5", mods: 0u32 }
@@ -687,12 +674,11 @@ test "the settings survive a restart, and a damaged file means the defaults" {
 test "the system starts the tray at sign-in, whatever the path of the app" {
     assert login_entry(.MacOs, "/Apps & <Tools>/snapfang").contains("<string>/Apps &amp; &lt;Tools>/snapfang</string>\n    <string>tray</string>")
     assert login_entry(.Linux, "/my apps/100%/a$$b/snapfang").ends_with("\nExec=\"/my apps/100%%/a\\\\$$b/snapfang\" tray\n")
-    assert login_command(.Some("C:\\My Apps\\snapfang.exe"))[8] == "\"C:\\My Apps\\snapfang.exe\" tray"
     provide { std.sys.Env.Test } {
         std.sys.Env.Test.set("HOME", "/home/me")
         std.sys.Env.Test.set("XDG_CONFIG_HOME", "/home/me/.config")
         assert login_file(.MacOs)? == "/home/me/Library/LaunchAgents/me.dennise.snapfang.plist"
-        if !(std.os.target() is .Windows) { assert login_file(.Linux)? == "/home/me/.config/autostart/snapfang.desktop" }
+        assert login_file(.Linux)? == "/home/me/.config/autostart/snapfang.desktop"
     }
 }
 
@@ -868,7 +854,7 @@ test "a shot keeps its small copy across Undo and uploads it when the window ope
 }
 
 test "only macOS skips hiding for stills, and every system waits before recording" {
-    assert capture_excludes_self(.MacOs) && !capture_excludes_self(.Windows) && !capture_excludes_self(.Linux)
+    assert capture_excludes_self(.MacOs) && !capture_excludes_self(.Linux)
     assert needs_hide_wait(true)
     assert needs_hide_wait(false) == !(std.os.target() is .MacOs)
 }

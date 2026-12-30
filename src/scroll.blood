@@ -87,8 +87,8 @@ fn scroll_page(
     .Some(stitcher.finish())
 }
 
-/// Whether Snapfang can scroll other apps: with the Accessibility permission on macOS, with `xdotool` on X11, and always
-/// on Windows. Wayland lets no app do that.
+/// Whether Snapfang can scroll other apps: with the Accessibility permission on macOS, and with `xdotool` on X11.
+/// Wayland lets no app do that.
 fn can_auto_scroll() -> bool needs { TraySys, std.sys.Env, std.sys.Fs } {
     if !(std.os.target() is .Linux) { return TraySys.can_scroll() != 0 }
     !is_wayland() && std.sys.which("xdotool", .BinaryOnly) is .Some(_)

@@ -1,6 +1,6 @@
 # 0016. Media Foundation on Windows
 
-- Status: Accepted
+- Status: Superseded by 0020
 - Date: 2026-12-30
 
 ## Context
@@ -9,7 +9,7 @@ Windows needed FFmpeg to record, play, and trim, and users had to install it the
 
 ## Decision
 
-Do all three in [`native/video_win.c`](../../native/video_win.c), on one thread beside the window. `src/record.blood`, `src/video.blood`, and `src/playback.blood` start that job, ask whether it still runs, and stop it.
+Do all three in `native/video_win.c`, on one thread beside the window. `src/record.blood`, `src/video.blood`, and `src/playback.blood` start that job, ask whether it still runs, and stop it.
 
 - **Pictures**: Desktop Duplication, on whichever graphics card has the display. Without one, on a turned display, and while Windows takes the display away, GDI copies the screen instead. Neither shows the controls, because Blood excludes them from captures. The pointer is drawn into each frame.
 - **Encoding**: `IMFSinkWriter` gets NV12 in BT.709 at 60 frames per second. It tries the encoder of the graphics card, then the one of Windows, each first at a fixed quality and then at a fixed rate. HEVC comes last, for displays wider than the 4096 pixels of H.264.

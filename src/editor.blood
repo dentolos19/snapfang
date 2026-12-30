@@ -733,11 +733,7 @@ fn trimmer(s: State, mut v: ui.View<Msg>, clip: Clip) {
         }
         v.rect("divider", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(EDGE)) }), ..ui.Box.fixed(1.0, 18.0) })
         if clip.seconds <= 0.0 {
-            let note = match std.os.target() {
-                .Windows => "Install the Media Feature Pack to play and trim videos here."
-                .MacOs => "This video could not be read here."
-                _ => "Install FFmpeg to play and trim videos here."
-            }
+            let note = if std.os.target() is .MacOs { "This video could not be read here." } else { "Install FFmpeg to play and trim videos here." }
             v.row("note", ui.Box { w: .Hug, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
                 v.text("text", note, v.style(text_style(12.0, ui.FACE_REGULAR, MUTED)))
             }
@@ -889,7 +885,7 @@ fn menu_items(s: State, place: Place) -> Vec<MenuItem> {
         items.push(MenuItem { label: "Save", msg: .Ask(.Save) })
     }
     let has_file = shot.clip is .Some(_) || !shot.files.is_empty()
-    items.push(MenuItem { label: if has_file { "Move to ${trash_name()}" } else { "Delete Screenshot" }, msg: .Ask(.Delete) })
+    items.push(MenuItem { label: if has_file { "Move to Trash" } else { "Delete Screenshot" }, msg: .Ask(.Delete) })
     move items
 }
 
@@ -928,7 +924,7 @@ fn menu(s: State, mut v: ui.View<Msg>, open: Menu) {
     }
 }
 
-/// The number of the hotkey for a place in `MODES`, or for Escape after the last one. Windows refuses 0.
+/// The number of the hotkey for a place in `MODES`, or for Escape after the last one.
 fn hotkey_id(place: u64) -> u32 { place.to_u32() + 1u32 }
 
 fn bind_hotkeys(s: State, mut v: ui.View<Msg>) {
