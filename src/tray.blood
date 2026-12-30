@@ -20,6 +20,13 @@ pub extern service TraySys {
     fn take_keys(is_on: i32) = "snapfang_take_keys"
     fn has_x11_keys() -> i32 = "snapfang_has_x11_keys"
     fn bind_x11_keys(keys: [u8]) -> u32 = "snapfang_bind_x11_keys"
+    fn portal_ask_keys(keys: [u8]) = "snapfang_portal_ask_keys"
+    fn portal_change_keys() = "snapfang_portal_change_keys"
+    fn portal_keys(mut into: [u8]) -> i32 = "snapfang_portal_keys"
+    fn portal_ask_shot() = "snapfang_portal_ask_shot"
+    fn portal_shot(mut into: [u8]) -> i32 = "snapfang_portal_shot"
+    fn frame_state() -> i32 = "snapfang_frame_state"
+    fn frame_act(act: i32, x: i32, y: i32) = "snapfang_frame_act"
     fn can_scroll() -> i32 = "snapfang_can_scroll"
     fn scroll_down(x: i32, y: i32, notches: i32) -> i32 = "snapfang_scroll_down"
 }

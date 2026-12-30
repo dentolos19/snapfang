@@ -1,0 +1,125 @@
+/// What an app has to ask the desktop for on Wayland: keys that work from any app, and screenshots on GNOME.
+namespace snapfang
+
+/// The keys to ask the desktop for, as `TraySys.portal_ask_keys` reads them.
+fn wanted_keys_text() -> str {
+    let text = ""
+    for i in 0..MODES.len() {
+        text = "$text${action_code(.Capture(MODES[i]))} CTRL+SHIFT+${i + 1} ${MODES[i].action_name()}\n"
+    }
+    move text
+}
+
+/// Each modifier in the order it is shown, with the other name that a desktop may have for it.
+const DESKTOP_MODIFIERS: [(str, str); 4] = [("Ctrl", "Control"), ("Alt", "Mod1"), ("Shift", "Shift"), ("Super", "Meta")]
+
+/// What to press, from what the desktop calls it, such as `Press <Shift><Control>1` or `Ctrl+Shift+1`.
+fn trigger_caps(trigger: str) -> Vec<str> {
+    // Only the keys have brackets, and a key without any modifiers comes last.
+    let keys = ""
+    for word in trigger.split(" ") { if !word.is_empty() && !keys.contains("<") { keys = word.clone() } }
+    let parts: Vec<str> = []
+    for part in keys.replace("<", "").replace(">", "+").split("+") { if !part.is_empty() { parts.push(part.clone()) } }
+    let caps: Vec<str> = []
+    for (name, other) in DESKTOP_MODIFIERS { if parts.contains(name) || parts.contains(other) { caps.push(name.clone()) } }
+    for part in parts {
+        let is_modifier = DESKTOP_MODIFIERS.any({ it => it.0 == part || it.1 == part })
+        if !is_modifier { caps.push(if part.len() == 1 { part.upper() } else { part.clone() }) }
+    }
+    move caps
+}
+
+/// The keys that the desktop gave, from what `TraySys.portal_keys` writes.
+fn desktop_keys(text: str) -> Vec<(Mode, Vec<str>)> {
+    let keys: Vec<(Mode, Vec<str>)> = []
+    for line in text.lines() {
+        for mode in MODES {
+            let code = "${action_code(.Capture(mode))} "
+            if !line.starts_with(code) { continue }
+            let caps = trigger_caps(line[code.len()..line.len()].clone())
+            if !caps.is_empty() { keys.push((mode, move caps)) }
+        }
+    }
+    move keys
+}
+
+/// Asks the desktop for keys, or only whether it has any once the user refused them.
+fn ask_desktop_for_keys(s: State) needs { TraySys } {
+    TraySys.portal_ask_keys(if s.settings.has_desktop_keys { wanted_keys_text() } else { "" })
+}
+
+/// Opens where the user chooses the keys: the question of the desktop, or its settings once there are some.
+fn change_desktop_keys(mut s: State) needs { TraySys } {
+    if !s.desktop_keys.is_empty() { TraySys.portal_change_keys(); return }
+    s.settings.has_desktop_keys = true
+    ask_desktop_for_keys(s)
+}
+
+/// Takes the keys that the desktop gave since the last time. Returns whether anything changed.
+fn State.take_desktop_keys(mut s: State) -> bool needs { TraySys } {
+    let into: Vec<u8> = Vec.filled(1024, 0u8)
+    let len = { let space = into.slice_mut(0, 1024); TraySys.portal_keys(mut space) }
+    if len == -1 { return false }
+    let text = if len > 0 { std.text.from_utf8_slice(into[0..len.to_u64()]) catch { std.Malformed { .. } => return false } } else { "" }
+    s.hear_desktop(len, text)
+    true
+}
+
+/// Takes the answer of the desktop as `TraySys.portal_keys` numbers it.
+fn State.hear_desktop(mut s: State, answer: i32, text: str) {
+    if answer == -3 { s.notice = "Change these keys in the settings of your desktop."; return }
+    s.can_ask_keys = true
+    // Asked again at the next start, the user would have to refuse every time.
+    if answer == -2 { s.settings.has_desktop_keys = false }
+    if answer != 0 { s.is_unsaved = true }
+    s.desktop_keys = desktop_keys(text)
+    // The window has the focus right after the question about the keys, and may not have it when one is pressed.
+    if answer > 0 && s.request is .None && !s.settings.is_shot_allowed { s.request = .Some(.Allow) }
+    s.hotkeys = [entry.0 for entry in s.desktop_keys]
+}
+
+/// What to press for one of `MODES`.
+fn State.caps_for(s: State, i: u64) -> Vec<str> {
+    for (mode, caps) in s.desktop_keys { if mode == MODES[i] { return caps.clone() } }
+    s.settings.keys_for(std.os.target(), i).caps(std.os.target())
+}
+
+/// Whether the desktop has to take the screenshot, because it lets no tool do it or none is installed.
+fn is_shot_by_portal() -> bool needs { std.sys.Env, std.sys.Fs } {
+    if !(std.os.target() is .Linux) || !is_wayland() { return false }
+    if (std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "").contains("GNOME") { return true }
+    for tool in WAYLAND_TOOLS { if std.sys.which(tool, .BinaryOnly) is .Some(_) { return false } }
+    true
+}
+
+/// Waits for the picture that the desktop takes.
+fn take_portal_shot() -> Vec<u8> needs { TraySys, std.sys.Clock, std.sys.Fs } fails { Failed, std.sys.IoError } {
+    TraySys.portal_ask_shot()
+    loop {
+        if read_portal_shot()? is .Some(png) { return move png }
+        std.time.sleep(std.time.millis(10))
+    }
+}
+
+/// The picture that `TraySys.portal_ask_shot` asked for, if there is an answer. The desktop puts the file among the user's
+/// own, so it goes once it is read.
+fn read_portal_shot() -> Option<Vec<u8>> needs { TraySys, std.sys.Fs } fails { Failed, std.sys.IoError } {
+    let into: Vec<u8> = Vec.filled(4096, 0u8)
+    let len = { let space = into.slice_mut(0, 4096); TraySys.portal_shot(mut space) }
+    if len < 0 { return .None }
+    let .Some(path) = portal_file(into[0..len.to_u64()]) else { fail Failed { message: "Your desktop refused the screenshot. Try again from this window, or allow it in the system settings." } }
+    let png = std.sys.Fs.read(path)?
+    std.sys.Fs.remove(path)?
+    .Some(move png)
+}
+
+/// The file at a `file://` address.
+fn portal_file(address: [u8]) -> Option<str> {
+    let path = ""
+    try {
+        let text = std.text.from_utf8_slice(address)?
+        if !text.starts_with("file:///") { return .None }
+        std.url.decode_component(text[7..text.len()], mut path)?
+    } catch { std.Malformed { .. } => return .None }
+    .Some(move path)
+}

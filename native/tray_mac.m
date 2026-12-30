@@ -391,6 +391,31 @@ uint32_t snapfang_bind_x11_keys(const uint8_t *keys, size_t keys_len) {
     return 0;
 }
 
+void snapfang_portal_ask_keys(const uint8_t *keys, size_t keys_len) {
+    (void)keys, (void)keys_len;
+}
+
+void snapfang_portal_change_keys(void) {}
+
+int32_t snapfang_portal_keys(uint8_t *into, size_t into_len) {
+    (void)into, (void)into_len;
+    return -1;
+}
+
+void snapfang_portal_ask_shot(void) {}
+
+int32_t snapfang_portal_shot(uint8_t *into, size_t into_len) {
+    (void)into, (void)into_len;
+    return 0;
+}
+
+// The system draws the title bar here.
+int32_t snapfang_frame_state(void) { return 0; }
+
+void snapfang_frame_act(int32_t act, int32_t x, int32_t y) {
+    (void)act, (void)x, (void)y;
+}
+
 int32_t snapfang_can_scroll(void) { return AXIsProcessTrusted(); }
 
 int32_t snapfang_scroll_down(int32_t x, int32_t y, int32_t notches) {

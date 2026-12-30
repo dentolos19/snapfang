@@ -12,7 +12,7 @@ depends=(dbus fontconfig freetype2 gcc-libs glibc harfbuzz libxcb libxkbcommon v
 optdepends=(
     "ffmpeg: record on X11, and play and trim recordings"
     "glib2: move files to the trash"
-    "gnome-screenshot: take screenshots on GNOME"
+    "gnome-screenshot: take screenshots on GNOME with X11"
     "gpu-screen-recorder: record the screen"
     "grim: take screenshots on Wayland"
     "maim: take screenshots on X11"

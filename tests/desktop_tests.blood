@@ -1,0 +1,90 @@
+namespace snapfang
+
+/// The editor as GNOME shows it on Wayland.
+fn gnome_state() -> State { State { has_keys: false, can_ask_keys: true, frame: .Own } }
+
+test "the desktop's keys are read however it writes them" {
+    assert wanted_keys_text().starts_with("0 CTRL+SHIFT+1 Capture Region\n1 CTRL+SHIFT+2 Capture Screen\n")
+    assert wanted_keys_text().ends_with("7 CTRL+SHIFT+5 Capture Scroll\n")
+    for (trigger, caps) in [
+        ("Press <Shift><Control>1", ["Ctrl", "Shift", "1"]), ("Ctrl+Shift+1", ["Ctrl", "Shift", "1"]), ("<Super><Alt>a", ["Alt", "Super", "A"]),
+    ] { assert trigger_caps(trigger) == caps.to_vec() }
+    assert trigger_caps("Press F5") == ["F5"] && trigger_caps("").is_empty()
+    // Scroll has another code than its place, a mode may get no key, and codes that are no mode mean nothing.
+    let keys = desktop_keys("7 Press <Control>5\n1 \n6 F9\n")
+    assert keys.len() == 1 && keys[0].0 is .Scroll && keys[0].1 == ["Ctrl", "5"]
+}
+
+test "keys of the desktop show once it gave some, and a refusal is not asked again" {
+    let s = gnome_state()
+    s.hear_desktop(20, "0 Press <Shift><Control>1\n")
+    assert s.hotkeys == [.Region] && s.caps_for(0) == ["Ctrl", "Shift", "1"] && s.settings.has_desktop_keys
+    // Screenshots are asked for right after.
+    assert s.request is .Some(.Allow)
+    // Settings that cannot be opened take nothing away.
+    s.hear_desktop(-3, "")
+    assert s.hotkeys == [.Region] && !s.notice.is_empty()
+    s = State {}
+    s.hear_desktop(-2, "")
+    assert s.hotkeys.is_empty() && s.can_ask_keys && !s.settings.has_desktop_keys && s.is_unsaved
+}
+
+test "the settings lead to the keys of the desktop" {
+    provide { ui.WindowHost } {
+        let s = gnome_state()
+        s.is_configuring = true
+        let window = ui.Window.open(1080.0, 740.0, "", .Dark, ui.SurfaceMode.Headless {})
+        let scene = ui.Scene.new<Msg>(1080.0, 740.0)
+        frame(mut scene, mut window, s)
+        let above: f32 = if system_keys(std.os.target()).is_empty() { 5.0 } else { 6.0 }
+        let top = BAR_HEIGHT + 1.0 + (740.0 - BAR_HEIGHT - 1.0 - PANEL_ROW * (above + 5.0) - 27.0) / 2.0 + 13.0
+        click(mut scene, mut window, mut s, 760.0, top + PANEL_ROW * (above - 0.5) + 1.0, .Left)
+        assert s.request is .Some(.Keys)
+        window.close()
+    }
+}
+
+test "the bar moves the window and holds its buttons only where the desktop draws none" {
+    provide { ui.WindowHost } {
+        for own in [true, false] {
+            let s = gnome_state()
+            if !own { s.frame = .System }
+            let window = ui.Window.open(1080.0, 740.0, "", .Dark, ui.SurfaceMode.Headless {})
+            let scene = ui.Scene.new<Msg>(1080.0, 740.0)
+            // Close, Maximize, and Minimize are 30 points wide and end 12 before the edge. Then the bar and three edges.
+            for (x, y, button, act) in [
+                (1053.0f32, 26.0f32, ui.Button.Left, FRAME_CLOSE), (1023.0, 26.0, ui.Button.Left, FRAME_MAXIMIZE), (993.0, 26.0, ui.Button.Left, FRAME_MINIMIZE),
+                (500.0, 26.0, ui.Button.Left, FRAME_MOVE), (500.0, 26.0, ui.Button.Right, FRAME_MENU),
+                (500.0, 2.0, ui.Button.Left, FRAME_EDGE + 1), (2.0, 400.0, ui.Button.Left, FRAME_EDGE + 4), (1078.0, 738.0, ui.Button.Left, FRAME_EDGE + 10),
+            ] {
+                s.frame_act = .None
+                scene.invalidate()
+                frame(mut scene, mut window, s)
+                click(mut scene, mut window, mut s, x, y, button)
+                assert if s.frame_act is .Some(asked) { own && asked.act == act } else { !own }
+            }
+            // Below the bar, a press is only for what is there.
+            s.frame_act = .None
+            click(mut scene, mut window, mut s, 60.0, 400.0, .Left)
+            assert s.frame_act is .None
+            window.close()
+        }
+    }
+}
+
+test "a maximized window has no edges to drag" {
+    let window = ui.Size { w: 800.0, h: 600.0 }
+    assert edge_at(ui.canvas.Pt.new(1.0, 1.0), window) == 5 && edge_at(ui.canvas.Pt.new(799.0, 300.0), window) == 8
+    assert edge_at(ui.canvas.Pt.new(400.0, 300.0), window) == 0
+    assert frame_from(2) is .OwnMaximized && frame_from(0) is .System
+    let press = ui.InputEvent {
+        kind: .Down { button: .Left, clicks: 2u32 }, x: 300.0, y: 1.0, rect: ui.Rect.new(0.0, 0.0, 800.0, 600.0), mods: ui.Mods {}, time_ns: 0u64,
+    }
+    let reply = frame_input(State { frame: .OwnMaximized }, window, press)
+    assert reply is .Send(msg) && msg is .Act(asked) && asked.act == FRAME_MAXIMIZE
+}
+
+test "the file of a screenshot is found in the desktop's answer" {
+    assert portal_file(std.bytes.of_str("file:///home/me/Pictures/Screenshot%20%281%29.png")) == .Some("/home/me/Pictures/Screenshot (1).png")
+    assert portal_file(std.bytes.of_str("https://example.com/a.png")) is .None && portal_file(std.bytes.of_str("")) is .None
+}

@@ -1,6 +1,6 @@
 # 0001. Blood With System Capture Tools
 
-- Status: Accepted, with macOS and Windows screenshots superseded by 0015
+- Status: Accepted, with macOS and Windows screenshots superseded by 0015, and those of GNOME on Wayland by 0021
 - Date: 2026-12-29
 
 ## Context

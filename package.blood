@@ -13,7 +13,7 @@ Package {
             frameworks: ["AppKit", "ApplicationServices", "AVFoundation", "CoreGraphics", "CoreMedia", "CoreVideo", "Foundation", "QuartzCore", "ScreenCaptureKit"]
         }
         linux: Link {
-            c_sources: ["native/tray_linux.c"]
+            c_sources: ["native/frame_linux.c", "native/portal_linux.c", "native/tray_linux.c"]
             c_flags: [
                 "-std=c23", "-Wall", "-Wextra", "-I/usr/include/dbus-1.0",
                 "-I/usr/lib/x86_64-linux-gnu/dbus-1.0/include", "-I/usr/lib/aarch64-linux-gnu/dbus-1.0/include",

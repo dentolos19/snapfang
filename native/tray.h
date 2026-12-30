@@ -34,6 +34,30 @@ int32_t snapfang_has_x11_keys(void);
 // poll, the KeySym, and the modifiers, which are Ctrl 1, Shift 2, Alt 4, and Win 8. Returns a bit for each line,
 // from the lowest up, that is set unless another app has the key.
 uint32_t snapfang_bind_x11_keys(const uint8_t *keys, size_t keys_len);
+// Asks the desktop of Linux for keys on Wayland, or only whether it has any when `keys` is empty. Every line of `keys` is
+// the code to poll, the keys to suggest, and what they do. The desktop shows them to the user, who can change them.
+void snapfang_portal_ask_keys(const uint8_t *keys, size_t keys_len);
+// Opens the settings of the desktop for the keys it gave.
+void snapfang_portal_change_keys(void);
+// Writes the keys that the desktop gave to `into` when they changed, and returns how long that is. Every line is a code and
+// what the desktop calls its key. Returns 0 when it only could give some, -1 when nothing changed, -2 when the user refused,
+// and -3 when it cannot open its settings.
+int32_t snapfang_portal_keys(uint8_t *into, size_t into_len);
+// The code of a key that the desktop gave and that was pressed, or -1. `snapfang_tray_poll` asks for it.
+int32_t snapfang_portal_poll(void);
+// Asks the desktop of Linux for a screenshot. GNOME asks the user the first time, but only while the app has the focus.
+void snapfang_portal_ask_shot(void);
+// Writes the address of the file that was asked for to `into` and returns how long that is, 0 when the desktop refused,
+// and -1 while there is no answer.
+int32_t snapfang_portal_shot(uint8_t *into, size_t into_len);
+// Whether the main window has to draw its own title bar, which only some desktops of Wayland leave to it: 0 when not,
+// 1 when it does, and 2 when it is maximized as well.
+int32_t snapfang_frame_state(void);
+// Does what a title bar does: 0 moves the window with the pointer that is held down, 1 opens the menu of the desktop at a
+// place in the window, 2 minimizes, 3 maximizes or restores, and 4 closes. `FRAME_EDGE` and more resizes, with top 1,
+// bottom 2, left 4, and right 8 added to it. Only for a window that is open.
+void snapfang_frame_act(int32_t act, int32_t x, int32_t y);
+#define FRAME_EDGE 16
 // Whether Snapfang may scroll other apps. macOS needs the Accessibility permission for that. Linux uses a tool.
 int32_t snapfang_can_scroll(void);
 // Scrolls down what is at a place of the desktop, and leaves the pointer where it is. macOS counts in points from the top

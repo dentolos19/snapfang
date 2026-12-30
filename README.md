@@ -33,7 +33,7 @@ It is written in [Blood](https://github.com/anomalyco/blood) and uses the captur
 | Record Region | `Ctrl + Shift + 4` | `snapfang record-region` |
 | Scroll        | `Ctrl + Shift + 5` | `snapfang scroll`        |
 
-These are the default keys, and you can change them in the settings. They work while Snapfang is open or in the tray. On Linux with Wayland, bind your own keys to the commands in the system settings instead. The key or command of either recording also stops the one that runs, and the one of Scroll finishes the page. `Escape` cancels a page.
+These are the default keys, and you can change them in the settings. They work while Snapfang is open or in the tray. On Linux with Wayland, your desktop asks whether Snapfang may have them the first time you open it, and **Change Keys** in the settings leads back there. Desktops that cannot do this show commands to bind in the system settings instead. The key or command of either recording also stops the one that runs, and the one of Scroll finishes the page. `Escape` cancels a page.
 
 On macOS, Snapfang can also take over the screenshot keys of the system. Turn that on in the settings. They then replace your own keys for the same actions, and you cannot change them. Everything goes back when you turn it off, and the system also gets its keys back when you quit Snapfang.
 
@@ -59,7 +59,7 @@ In the window, press `S`, `A`, `B`, `P`, `T`, `R`, or `C` for Select, Arrow, Box
 - [Blood](https://github.com/anomalyco/blood) and a C compiler
 - [just](https://just.systems)
 - **macOS**: Screen Recording permission for the app or terminal that starts Snapfang, and Accessibility permission only for **Auto** in Scroll
-- **Linux, Screenshots**: `spectacle`, `gnome-screenshot`, `grim`, or `maim`
+- **Linux, Screenshots**: Nothing more on GNOME with Wayland, which asks you once whether to allow them. Otherwise `spectacle`, `grim` (Wayland), `gnome-screenshot` (X11), or `maim` (X11)
 - **Linux, Recording**: `gpu-screen-recorder`, `wf-recorder` (Wayland), or `ffmpeg` (X11)
 - **Linux, Playing and Trimming**: `ffmpeg`
 - **Linux, Clipboard**: `wl-clipboard` (Wayland) or `xclip` (X11)

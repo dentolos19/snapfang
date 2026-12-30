@@ -81,7 +81,7 @@ fn Shot.ensure_thumb(mut shot: Shot) -> Option<view image.Image> {
 
 /// Work that needs the window or the system, which `update` cannot reach. The main loop does it.
 @derive(Copy, Eq)
-pub enum Request { Capture(Mode), Crop(ui.Rect), Copy, Save, Delete, Play, OpenOutside, Trim, Stop, Cancel, Show, Quit }
+pub enum Request { Capture(Mode), Crop(ui.Rect), Copy, Save, Delete, Play, OpenOutside, Trim, Stop, Cancel, Show, Keys, Allow, Quit }
 
 /// What was clicked with the right button. A picture comes with the mark that is there.
 @derive(Copy)
@@ -107,6 +107,13 @@ pub struct State {
     has_keys: bool = has_global_keys(std.os.target(), false)
     /// The modes whose hotkey the system gave us.
     hotkeys: Vec<Mode> = []
+    /// Whether the desktop can give keys instead, and the ones it gave.
+    can_ask_keys: bool = false
+    desktop_keys: Vec<(Mode, Vec<str>)> = []
+    /// Who draws the title bar, what it was asked for, and the edge of the window under the pointer.
+    frame: Frame = .System
+    frame_act: Option<FrameAct> = .None
+    edge: i32 = 0
     /// Whether the window is open and not only in the tray.
     is_visible: bool = true
     /// How many seconds the running recording has lasted.
@@ -187,6 +194,10 @@ pub enum Msg {
     /// The keys of one of `MODES` were pressed while another waits for new ones.
     Taken(u64)
     ResetKeys
+    /// What the title bar was asked for, where the app draws it.
+    Act(FrameAct)
+    /// The pointer went to another edge of the window.
+    Edge(i32)
 }
 
 pub fn State.shot(s: State) -> Option<view Shot> { s.shots.get_view(s.current) }
@@ -479,6 +490,11 @@ pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
             }
             s.is_unsaved = true
         }
+        .Act(asked) => {
+            s.menu = .None
+            s.frame_act = .Some(asked)
+        }
+        .Edge(edge) => s.edge = edge
     }
     move cmds
 }
@@ -552,6 +568,7 @@ fn top_bar(s: State, mut v: ui.View<Msg>) {
     push_button(mut v, "save", ButtonSpec { label: "Save", look: .Primary, is_off }, .Ask(.Save))
     let look: Look = if s.is_configuring { .Picked } else { .Plain }
     push_button(mut v, "settings", ButtonSpec { label: "Settings", icon: .Some(.Settings), look, is_icon_only: true, is_off: is_busy }, .Configure)
+    frame_buttons(s, mut v)
 }
 
 /// Seconds as minutes and seconds.
@@ -579,7 +596,7 @@ fn launcher(s: State, mut v: ui.View<Msg>) {
                 }
             }
         }
-        let tip = if !s.has_keys {
+        let tip = if !s.has_keys && s.hotkeys.is_empty() {
             "To capture from any app, bind keys to these commands in your system settings."
         } else if std.os.target() is .Linux {
             // Some desktops have no tray, and closing the window quits there.
@@ -605,7 +622,7 @@ fn cell(s: State, mut v: ui.View<Msg>, i: u64) {
             draw_icon(mut v, mode.icon(), 22.0, if mode.is_recording() { TALLY } else { INK })
             v.space()
             if s.hotkeys.contains(mode) {
-                for cap in s.settings.keys_for(std.os.target(), i).caps(std.os.target()) { key_cap(mut v, cap) }
+                for cap in s.caps_for(i) { key_cap(mut v, cap) }
             } else if !s.has_keys {
                 key_cap(mut v, "snapfang ${mode.command()}")
             } else {
@@ -992,4 +1009,5 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         }
         if s.menu is .Some(open) { menu(s, mut v, open) }
     }
+    if !(s.frame is .System) { v.on_input { move e => frame_input(s, window, e) } }
 }

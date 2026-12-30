@@ -1,21 +1,19 @@
 // The tray icon is a StatusNotifierItem and its menu a com.canonical.dbusmenu, both over D-Bus. The keys come from X11.
 #define _GNU_SOURCE
 #include "tray.h"
+#include <dbus/dbus.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
 // The thread that waits for keys writes it too.
 static _Atomic int32_t chosen = -1;
-
-#if __has_include(<dbus/dbus.h>) && __has_include(<dbus/dbus-arch-deps.h>)
-#include <dbus/dbus.h>
-#include <stdio.h>
 
 // Asks Blood to link libdbus, which package.blood lists as optional.
 static const char dbus_library[] __attribute__((used, section(".blood.deplibs"), aligned(1))) = "dbus-1";
@@ -337,19 +335,9 @@ int32_t snapfang_tray_poll(void) {
         for (DBusMessage *message; (message = dbus_connection_pop_message(bus)); dbus_message_unref(message)) handle(message);
         dbus_connection_flush(bus);
     }
-    return atomic_exchange(&chosen, -1);
+    int32_t code = atomic_exchange(&chosen, -1);
+    return code < 0 ? snapfang_portal_poll() : code;
 }
-
-#else
-// Built without the D-Bus headers: no tray, and every start is a Snapfang of its own.
-int32_t snapfang_tray_send(int32_t code) { (void)code; return 0; }
-void snapfang_tray_open(void) {}
-int32_t snapfang_tray_is_shown(void) { return 0; }
-void snapfang_tray_set(const uint8_t *menu, size_t menu_len, const uint8_t *title, size_t title_len, int32_t is_recording) {
-    (void)menu, (void)menu_len, (void)title, (void)title_len, (void)is_recording;
-}
-int32_t snapfang_tray_poll(void) { return atomic_exchange(&chosen, -1); }
-#endif
 
 // Keys that work from any app on X11. Loading Xlib by hand and the shape of its types are adapted from SpatterShot,
 // https://github.com/ahmethacibalgil/spattershot, MIT License, Copyright (c) 2026 Ahmet Faruk Hacıbalgil.

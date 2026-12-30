@@ -1,6 +1,6 @@
 # 0018. Keys on Linux with X11
 
-- Status: Accepted
+- Status: Accepted, with the commands on Wayland superseded by 0021
 - Date: 2026-12-30
 
 ## Context

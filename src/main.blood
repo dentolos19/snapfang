@@ -61,6 +61,8 @@ fn turn<S, Msg: std.Clone + std.Storable>(
 }
 
 fn show(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State) needs { ui.WindowHost } {
+    // Wayland cannot bring back a minimized window or raise one, but one that opens is in front.
+    if s.is_visible && !(s.frame is .System) { window.set_visible(false) }
     // Drawn before it opens, so that it never shows what was in it last.
     if s.is_stale { upload_pictures(mut window, mut s) }
     scene.invalidate()
@@ -86,7 +88,7 @@ fn step(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State) -> bool n
     // except those of X11, which come through the tray.
     let wait_ms: u64 = if s.is_visible || s.recording is .Some(_) || s.scroll is .Some(_) {
         12
-    } else if std.os.target() is .Linux && s.has_keys { 16 } else { 100 }
+    } else if std.os.target() is .Linux && !s.hotkeys.is_empty() { 16 } else { 100 }
     step_within(mut window, mut scene, mut s, wait_ms)
 }
 
@@ -108,13 +110,17 @@ fn step_within(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, wa
         s.hear(std.os.target(), request)
         scene.invalidate()
     }
+    if s.take_desktop_keys() { scene.invalidate() }
+    let frame = frame_from(TraySys.frame_state())
+    if frame != s.frame { s.frame = frame; scene.invalidate() }
+    if s.is_visible { act_on_frame(mut window, mut s) }
     true
 }
 
 /// Captures the display and, unless all of it is wanted, lets the user choose a part.
 /// Returns the part and what it shows when there is more to do with it.
 fn capture_shot(mut s: State, mode: Mode, display: Option<ui.DisplayMetrics>, exclude_self: bool) -> Option<(Selection, image.Image)>
-    needs { TraySys, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost }
+    needs { TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost }
 {
     try {
         let img = capture(display_area(display)?, exclude_self)?
@@ -124,7 +130,11 @@ fn capture_shot(mut s: State, mode: Mode, display: Option<ui.DisplayMetrics>, ex
         if !(mode is .Region) { return .Some((part, move cut)) }
         s.add_shot(Shot { image: move cut })
     } catch {
-        Failed { message } => s.notice = message,
+        Failed { message } => {
+            s.notice = message
+            // It may be time to ask again.
+            s.settings.is_shot_allowed = false
+        }
         std.sys.IoError { path, kind, .. } => s.notice = "The screenshot failed: $kind $path",
         e => s.notice = "The screenshot could not be read: $e",
     }
@@ -375,8 +385,31 @@ fn delete_shot(mut s: State) needs { TraySys, std.sys.Fs, std.sys.Process } {
     }
 }
 
+/// Takes a first screenshot while the window is open, because the desktop asks the user about it only then. Returns whether
+/// the app goes on.
+fn allow_shots(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State) -> bool
+    needs { TraySys, std.sys.Env, std.sys.Fs, ui.WindowHost }
+{
+    if s.settings.is_shot_allowed || !s.is_visible || !is_shot_by_portal() { return true }
+    TraySys.portal_ask_shot()
+    try {
+        while read_portal_shot()? is .None {
+            if !step(mut window, mut scene, mut s) || s.request is .Some(.Quit) { return false }
+            s.request = .None
+        }
+        s.settings.is_shot_allowed = true
+        s.is_unsaved = true
+    } catch {
+        Failed { message } => s.notice = message,
+        std.sys.IoError { path, kind, .. } => s.notice = "The screenshot failed: $kind $path",
+    }
+    true
+}
+
 /// Registers the keys of the settings with the system.
 fn bind_keys(mut window: ui.Window, mut s: State) needs { TraySys, ui.WindowHost } {
+    // The desktop keeps the ones it gave.
+    if !s.has_keys { return }
     s.hotkeys = []
     // All of them go first, because two modes may have traded keys.
     for i in 0..MODES.len() { let _ = window.unregister_hotkey(hotkey_id(i)) }
@@ -445,7 +478,10 @@ fn run(start: Option<Request>)
     }
     let is_at_login = s.settings.is_at_login
     let (held, still) = (0.0f32, std.time.Timer.start())
+    let is_asked = s.has_keys
     loop {
+        // The question of the desktop would be in the way of a capture.
+        if !is_asked && s.request is .None { is_asked = true; ask_desktop_for_keys(s) }
         if s.is_frame_stale && s.clip() is .Some(clip) {
             // Reading a frame takes a moment, so it waits until the handle rests.
             if clip.held() != held { held = clip.held(); still = std.time.Timer.start() }
@@ -480,6 +516,10 @@ fn run(start: Option<Request>)
             .Capture(mode) => {
                 s.commit()
                 s.notice = ""
+                if !(mode is .Record) {
+                    if !allow_shots(mut window, mut scene, mut s) { return }
+                    if !s.notice.is_empty() { scene.invalidate(); continue }
+                }
                 let display = window.display_at_pointer()
                 let is_left_open = s.is_visible && !s.settings.is_hidden_for_region && (mode is .Region || mode is .RecordRegion)
                 if is_left_open {
@@ -541,6 +581,12 @@ fn run(start: Option<Request>)
             .OpenOutside => open_shot_outside(mut s)
             .Trim => if !trim_shot(mut window, mut scene, mut s) { return }
             .Show => show(mut window, mut scene, mut s)
+            .Keys => change_desktop_keys(mut s)
+            // Nobody waits for this screenshot, so the first one that fails says why.
+            .Allow => {
+                if !allow_shots(mut window, mut scene, mut s) { return }
+                s.notice = ""
+            }
             .Quit => return
             // The recording or page ended by itself before the user stopped it.
             .Stop | .Cancel => {}

@@ -22,6 +22,10 @@ struct Settings {
     is_at_login: bool = false
     /// Whether `system_keys` take the place of `keys` where there are some.
     has_system_keys: bool = false
+    /// Whether Snapfang asks the desktop for keys where only that can give them. Off once the user refused.
+    has_desktop_keys: bool = true
+    /// Whether the desktop has allowed screenshots, where it has to be asked.
+    is_shot_allowed: bool = false
     /// The user's own, in the order of `MODES`.
     keys: Vec<Shortcut> = default_keys(std.os.target())
 }
@@ -30,7 +34,7 @@ struct Settings {
 const MAC_MODIFIERS: [(u32, str); 4] = [(8u32, "Ctrl"), (4u32, "Option"), (2u32, "Shift"), (1u32, "Cmd")]
 const OTHER_MODIFIERS: [(u32, str); 4] = [(1u32, "Ctrl"), (4u32, "Alt"), (2u32, "Shift"), (8u32, "Win")]
 
-/// Whether keys can work from any app. Only X11 lets apps on Linux ask for them, and Wayland leaves that to the user.
+/// Whether keys can work from any app. Only X11 lets apps on Linux take them, and Wayland leaves that to the desktop.
 fn has_global_keys(os: std.os.Os, has_x11: bool) -> bool { !(os is .Linux) || has_x11 }
 
 /// The keys 1 to 5 of a Mac, which are numbered by their place. 22 is 6.
@@ -180,10 +184,14 @@ fn settings_panel(s: State, mut v: ui.View<Msg>) {
             }
             v.rect("line", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(HAIRLINE)) }), h: .Fixed { pt: 1.0 } })
             v.row("keys", ui.Box { h: .Fixed { pt: PANEL_ROW }, align: .Center }) { mut v =>
-                let about = if s.has_keys { "Keys that work from any app" } else { "Bind keys to these commands in your system settings" }
+                let about = if s.has_keys || s.can_ask_keys { "Keys that work from any app" } else { "Bind keys to these commands in your system settings" }
                 v.text("text", about, v.style(text_style(12.0, ui.FACE_REGULAR, MUTED)))
                 v.space()
                 if s.has_keys { push_button(mut v, "reset", ButtonSpec { label: "Reset Keys", look: .Raised }, .ResetKeys) }
+                if s.can_ask_keys {
+                    let label = if s.desktop_keys.is_empty() { "Set Up Keys" } else { "Change Keys" }
+                    push_button(mut v, "ask", ButtonSpec { label, look: .Raised }, .Ask(.Keys))
+                }
             }
             for i in 0..MODES.len() { keys_row(s, mut v, i) }
         }
@@ -213,7 +221,12 @@ fn keys_row(s: State, mut v: ui.View<Msg>, i: u64) {
         draw_icon(mut v, mode.icon(), 16.0, if mode.is_recording() { TALLY } else { INK })
         v.text("name", name, v.style(text_style(13.0, ui.FACE_REGULAR, INK)))
         v.space()
-        if !s.has_keys { key_cap(mut v, "snapfang ${mode.command()}"); return }
+        if !s.has_keys {
+            v.row("keys", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                if s.hotkeys.contains(mode) { for cap in s.caps_for(i) { key_cap(mut v, cap) } } else { key_cap(mut v, "snapfang ${mode.command()}") }
+            }
+            return
+        }
         if !is_learning && !s.hotkeys.contains(mode) {
             v.text("taken", "Taken by another app", v.style(text_style(11.0, ui.FACE_REGULAR, MUTED)))
         }
@@ -224,7 +237,7 @@ fn keys_row(s: State, mut v: ui.View<Msg>, i: u64) {
             if is_learning {
                 v.text("wait", "Press new keys, or Escape", v.style(text_style(12.0, ui.FACE_MEDIUM, INK)))
             } else {
-                for cap in s.settings.keys_for(std.os.target(), i).caps(std.os.target()) { key_cap(mut v, cap) }
+                for cap in s.caps_for(i) { key_cap(mut v, cap) }
             }
         }
         v.describe_label("Change the keys for $name")

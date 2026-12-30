@@ -11,7 +11,7 @@ A camera viewfinder in a dark room. The screenshot is the only bright thing in t
 - **Filmstrip**: The last eight screenshots and recordings on the left, newest first. Recordings have a play sign. It appears with the second one, and a click opens one again.
 - **Dock**: Annotation tools and colors, floating below the screenshot. The first letter of a tool picks it, and in narrow windows the tools show only their icons. For a recording it holds Play or Pause, the two handles of the trim with a white dot where the video is, and Trim.
 
-macOS draws its window buttons over the bar, so the bar is 52 points high and its content starts to the right of them there. On Linux the window keeps its own title bar above the bar.
+macOS draws its window buttons over the bar, so the bar is 52 points high and its content starts to the right of them there. On Linux the window keeps its own title bar above the bar, unless the desktop draws none, as GNOME does on Wayland. There the bar takes its place, with Minimize, Maximize, and Close at the right end. A drag moves the window, a double click maximizes it, a right click opens the menu of the desktop, and the edges of the window resize it.
 
 ## Logo
 
