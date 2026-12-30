@@ -80,3 +80,7 @@ The app is not signed with an Apple certificate, so macOS may ask for the Screen
 - [Product Specifications](PRODUCT.md)
 - [Design System](DESIGN.md)
 - [Documentation Guidelines](docs/README.md)
+
+## License
+
+Licensed under the [MIT License](LICENSE).
