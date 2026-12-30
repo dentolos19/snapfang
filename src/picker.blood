@@ -113,7 +113,8 @@ pub fn pick(img: image.Image, display: Option<ui.DisplayMetrics>, is_recording: 
     let scene = ui.Scene.new<Pick>(frame.w, frame.h)
     let is_shown = false
     while !s.is_done {
-        let state = turn(mut window, 12, mut scene, mut s, draw_picker, update_picker)
+        // The first turn only draws, so that the picker opens at once.
+        let state = turn(mut window, if is_shown { 12 } else { 0 }, mut scene, mut s, draw_picker, update_picker)
         if state is .Closed || state is .Quit { return .None }
         if !is_shown { window.set_visible(true); is_shown = true }
     }

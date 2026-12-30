@@ -12,6 +12,9 @@ const FRAME_DELAY_MS: u64 = 120
 /// How long the tray may take to load after the user signed in.
 const TRAY_DELAY_MS: u64 = 10000
 
+/// Whether a window that was just hidden could still end up in what is captured next, or in the recording that starts next.
+fn needs_hide_wait(_is_recording: bool) -> bool { true }
+
 fn parse_mode(name: str) -> Option<Mode> {
     for mode in MODES {
         if name == mode.command() { return .Some(mode) }
@@ -23,6 +26,14 @@ fn parse_mode(name: str) -> Option<Mode> {
 @derive(Copy)
 enum Turn { Going, Did(ui.engine.HostEvent), Reopened, Closed, Quit }
 
+/// Draws what changed in a window.
+fn paint_window<S, Msg: std.Storable>(
+    mut window: ui.Window, mut scene: ui.Scene<Msg>, s: S, draw: |S, mut ui.View<Msg>| -> (),
+) needs { ui.WindowHost } {
+    let kind = scene.step_host_with(s, mut window, draw)
+    if !(kind is .Idle) { let _ = window.present(mut scene, kind, scene.wants_frame()) }
+}
+
 /// Runs a window once: draws what changed, then waits up to `wait_ms` for input and handles it.
 fn turn<S, Msg: std.Clone + std.Storable>(
     mut window: ui.Window,
@@ -32,8 +43,7 @@ fn turn<S, Msg: std.Clone + std.Storable>(
     draw: |S, mut ui.View<Msg>| -> (),
     update: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg>,
 ) -> Turn needs { ui.WindowHost } {
-    let kind = scene.step_host_with(s, mut window, draw)
-    if !(kind is .Idle) { let _ = window.present(mut scene, kind, scene.wants_frame()) }
+    paint_window(mut window, mut scene, s, draw)
     let events = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let into = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 16)
     let is_open = window.poll_inputs_with(wait_ms, mut into, mut scene, mut s, ui.OutlineText { advance: 8.5 }, draw, update)
@@ -47,9 +57,15 @@ fn turn<S, Msg: std.Clone + std.Storable>(
     if !is_open { .Closed } else if is_reopened { .Reopened } else if done is .Some(event) { .Did(event) } else { .Going }
 }
 
-fn show(mut window: ui.Window, mut s: State) needs { ui.WindowHost } {
+fn show(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State) needs { ui.WindowHost } {
+    // Drawn before it opens, so that it never shows what was in it last.
+    if s.is_stale { upload_pictures(mut window, mut s) }
+    scene.invalidate()
+    paint_window(mut window, mut scene, s, draw)
     let _ = window.set_dock_icon_visible(true)
     window.set_visible(true)
+    // Linux drops what is drawn in a hidden window.
+    scene.invalidate()
     s.is_visible = true
 }
 
@@ -63,8 +79,16 @@ fn retreat(mut window: ui.Window, mut s: State) needs { ui.WindowHost } {
 
 /// Runs the main window and the tray once. Returns whether the app goes on.
 fn step(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State) -> bool needs { TraySys, ui.WindowHost } {
-    // Nobody sees a hidden window, so it can rest longer. Keys still wake it at once.
-    let wait_ms: u64 = if s.is_visible || s.recording is .Some(_) { 12 } else { 100 }
+    // Nobody sees a hidden window, so it can rest longer. Keys still wake it at once,
+    // except those of Windows itself, which come through the tray.
+    let wait_ms: u64 = if s.is_visible || s.recording is .Some(_) {
+        12
+    } else if std.os.target() is .Windows && s.settings.has_system_keys { 16 } else { 100 }
+    step_within(mut window, mut scene, mut s, wait_ms)
+}
+
+/// Like `step`, but waits up to `wait_ms` for input. With 0 it only handles what is already there.
+fn step_within(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, wait_ms: u64) -> bool needs { TraySys, ui.WindowHost } {
     match turn(mut window, wait_ms, mut scene, mut s, draw, update) {
         .Going => {}
         .Did(event) => if s.learning is .Some(_) {
@@ -129,7 +153,8 @@ fn record_screen(
                 panel.invalidate()
             }
             is_open = step(mut window, mut scene, mut s)
-            if !controls.is_empty() { let _ = turn(mut controls[0], 12, mut panel, mut s, draw_controls, update) }
+            // The step has already waited.
+            if !controls.is_empty() { let _ = turn(mut controls[0], 0, mut panel, mut s, draw_controls, update) }
             let is_stopped = match s.request { .Some(.Stop) | .Some(.Quit) => true, .Some(.Capture(m)) => m.is_recording(), _ => false }
             if s.request is .Some(.Quit) { is_open = false }
             s.request = .None
@@ -153,15 +178,20 @@ fn notify(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, display
     let .Some(popup) = open_popup(display, mut s) else { return true }
     defer popup.close()
     let panel = ui.Scene.new<Msg>(POPUP_WIDTH, POPUP_HEIGHT)
+    let _ = turn(mut popup, 0, mut panel, mut s, draw_popup, update)
+    popup.set_visible(true)
+    // Linux drops what is drawn in a hidden window.
+    panel.invalidate()
     let shown = std.time.Timer.start()
-    while s.request is .None && shown.elapsed_ms() < POPUP_MS {
-        if !step(mut window, mut scene, mut s) { return false }
-        let _ = turn(mut popup, 12, mut panel, mut s, draw_popup, update)
+    while popup.is_open() && s.request is .None && shown.elapsed_ms() < POPUP_MS {
+        if !step_within(mut window, mut scene, mut s, 0) { return false }
+        // Only this waits, so without the popup the loop would never rest.
+        if turn(mut popup, 12, mut panel, mut s, draw_popup, update) is .Closed { break }
     }
     // The next screenshot must not show it.
-    if s.request is .Some(.Capture(_)) {
+    if s.request is .Some(.Capture(mode)) {
         popup.set_visible(false)
-        std.time.sleep(std.time.millis(HIDE_DELAY_MS))
+        if needs_hide_wait(mode is .Record) { std.time.sleep(std.time.millis(HIDE_DELAY_MS)) }
     }
     true
 }
@@ -314,9 +344,10 @@ fn upload_pictures(mut window: ui.Window, mut s: State) needs { ui.WindowHost } 
     s.unused = []
     for i in 0..s.shots.len() {
         if !s.shots[i].thumb.is_none() { continue }
-        // Too large to scale down: its number in the filmstrip still opens it.
-        let small = thumbnail(s.shots[i].image) catch { image.Error.PixelLimit { .. } | image.Error.Unsupported | image.Error.Malformed => continue }
-        s.shots[i].thumb = window.upload_image(small.pixels.view_of(), small.w.to_u64(), small.h.to_u64())
+        // Without a small copy, its number in the filmstrip still opens it.
+        let .Some(small) = s.shots[i].ensure_thumb() else { continue }
+        let thumb = window.upload_image(small.pixels.view_of(), small.w.to_u64(), small.h.to_u64())
+        s.shots[i].thumb = thumb
     }
     let .Some(shot) = s.shot() else { return }
     let picture = window.upload_image(shot.image.pixels.view_of(), shot.image.w.to_u64(), shot.image.h.to_u64())
@@ -345,7 +376,7 @@ fn run(start: Option<Request>)
             if !step(mut window, mut scene, mut s) { return }
         }
         // Without a tray, nothing else would lead to the window.
-        if has_tray() { retreat(mut window, mut s) } else if s.request is .None { show(mut window, mut s) }
+        if has_tray() { retreat(mut window, mut s) } else if s.request is .None { show(mut window, mut scene, mut s) }
     }
     let is_at_login = s.settings.is_at_login
     let (held, still) = (0.0f32, std.time.Timer.start())
@@ -355,7 +386,8 @@ fn run(start: Option<Request>)
             if clip.held() != held { held = clip.held(); still = std.time.Timer.start() }
             if still.elapsed_ms() >= FRAME_DELAY_MS { show_frame(mut s) }
         }
-        if s.is_stale { upload_pictures(mut window, mut s); scene.invalidate() }
+        // A hidden window gets its pictures once it opens.
+        if s.is_stale && s.is_visible { upload_pictures(mut window, mut s); scene.invalidate() }
         if s.is_unsaved {
             s.is_unsaved = false
             bind_keys(mut window, mut s)
@@ -387,38 +419,39 @@ fn run(start: Option<Request>)
                 let is_left_open = s.is_visible && !s.settings.is_hidden_for_region && (mode is .Region || mode is .RecordRegion)
                 if is_left_open {
                     // Draws the window without the button or menu that was just clicked.
-                    if !step(mut window, mut scene, mut s) { return }
+                    if !step_within(mut window, mut scene, mut s, 0) { return }
                     s.request = .None
+                } else if s.is_visible {
+                    window.set_visible(false)
+                    if needs_hide_wait(mode is .Record) { std.time.sleep(std.time.millis(HIDE_DELAY_MS)) }
                 }
-                if s.is_visible {
-                    if !is_left_open { window.set_visible(false) }
-                    std.time.sleep(std.time.millis(HIDE_DELAY_MS))
-                }
+                let seq = s.shot_seq
                 let part: Option<Selection> = if mode is .Record { .None } else { capture_shot(mut s, mode, display) }
                 // The picker has to be gone as well before a part is recorded.
                 if part is .Some(_) {
                     window.set_visible(false)
                     is_left_open = false
-                    std.time.sleep(std.time.millis(HIDE_DELAY_MS))
+                    if needs_hide_wait(true) { std.time.sleep(std.time.millis(HIDE_DELAY_MS)) }
                 }
                 if (mode is .Record || part is .Some(_)) && !record_screen(mut window, mut scene, mut s, display, part) { return }
+                // An earlier capture may still wait for its upload, so `is_stale` does not tell.
+                let is_taken = s.shot_seq != seq
                 // Keys pressed while the picker was open would start another capture.
-                if !step(mut window, mut scene, mut s) { return }
+                if !step_within(mut window, mut scene, mut s, 0) { return }
                 s.request = .None
-                let is_taken = s.is_stale
                 let is_failed = !is_taken && !s.notice.is_empty()
                 if is_taken && s.has_picture() && !export(mut s, true) { is_failed = true }
                 let was_visible = s.is_visible
                 // A cancelled capture brings back only a window that was open.
                 if is_failed || (!is_taken && was_visible) {
-                    show(mut window, mut s)
+                    show(mut window, mut scene, mut s)
                 } else if !is_left_open {
                     if has_tray() { retreat(mut window, mut s) } else { s.is_visible = false }
                     if is_taken && s.settings.is_popup_shown && !notify(mut window, mut scene, mut s, display) { return }
                     if s.request is .None && !has_tray() {
                         // Without a tray, nothing else leads back to a window that was open.
                         if !was_visible { return }
-                        show(mut window, mut s)
+                        show(mut window, mut scene, mut s)
                     }
                 }
             }
@@ -429,7 +462,7 @@ fn run(start: Option<Request>)
             .Play => if !play_shot(mut window, mut scene, mut s) { return }
             .OpenOutside => open_shot_outside(mut s)
             .Trim => if !trim_shot(mut window, mut scene, mut s) { return }
-            .Show => show(mut window, mut s)
+            .Show => show(mut window, mut scene, mut s)
             .Quit => return
             // The recording ended by itself before the user stopped it.
             .Stop => {}

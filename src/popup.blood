@@ -7,23 +7,19 @@ const POPUP_HEIGHT: f32 = 62.0
 /// How long the user has to click.
 const POPUP_MS: u64 = 5000
 
-/// Opens it in the bottom right corner of `display`, with the current shot in it.
+/// Opens it in the bottom right corner of `display`, with the current shot in it. It stays hidden until it is drawn.
 fn open_popup(display: Option<ui.DisplayMetrics>, mut s: State) -> Option<ui.Window> needs { ui.WaylandHost, ui.WindowHost } {
     let .Some(at) = display else { return .None }
-    let .Some(shot) = s.shot() else { return .None }
+    if s.shots.is_empty() { return .None }
     let desk = desk_of(at)
     let spot = ui.canvas.Pt.new(desk.x + desk.w - POPUP_WIDTH - PANEL_MARGIN, desk.y + desk.h - POPUP_HEIGHT - PANEL_MARGIN)
     let margin: Option<i32> = .Some(PANEL_MARGIN.to_i32())
     let edge = ui.WaylandOptions { layer: .Some(.Overlay), right: margin, bottom: margin }
     let window = open_panel(at, "Snapfang Notification", ui.Size { w: POPUP_WIDTH, h: POPUP_HEIGHT }, spot, edge)
     // Without a small copy, the icon of the capture stands in for it.
-    s.popup_picture = try {
-        let small = thumbnail(shot.image)?
+    s.popup_picture = if s.shots[s.current].ensure_thumb() is .Some(small) {
         window.upload_image(small.pixels.view_of(), small.w.to_u64(), small.h.to_u64())
-    } catch {
-        image.Error.PixelLimit { .. } | image.Error.Unsupported | image.Error.Malformed => ui.ImageId.none()
-    }
-    window.set_visible(true)
+    } else { ui.ImageId.none() }
     .Some(move window)
 }
 

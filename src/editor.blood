@@ -68,6 +68,16 @@ fn thumbnail(img: image.Image) -> image.Image fails { image.Error } {
     image.resize(img, w.to_u32(), h.to_u32())?
 }
 
+/// The small copy of a shot, made the first time it is needed. A picture that is too large to scale down has none.
+fn Shot.ensure_thumb(mut shot: Shot) -> Option<view image.Image> {
+    if shot.thumb_image is .None {
+        shot.thumb_image = try { Option.Some(thumbnail(shot.image)?) } catch {
+            image.Error.PixelLimit { .. } | image.Error.Unsupported | image.Error.Malformed => .None
+        }
+    }
+    match shot.thumb_image { .Some(small) => .Some(small), .None => .None }
+}
+
 /// Work that needs the window or the system, which `update` cannot reach. The main loop does it.
 @derive(Copy, Eq)
 pub enum Request { Capture(Mode), Crop(ui.Rect), Copy, Save, Delete, Play, OpenOutside, Trim, Stop, Show, Quit }
@@ -102,6 +112,8 @@ pub struct State {
     is_trimming: bool = false
     /// From the oldest to the newest, with each crop or trim after the shot it was cut from.
     shots: Vec<Shot> = []
+    /// How many shots were ever added. Their number stays the same once the oldest makes room.
+    shot_seq: u64 = 0
     /// Which of the shots is open.
     current: u64 = 0
     /// Images that the window can free.
@@ -192,6 +204,7 @@ pub fn State.add_crop(mut s: State, move next: Shot) { s.insert_shot(s.current +
 fn State.insert_shot(mut s: State, at: u64, move next: Shot) {
     s.deleted = .None
     s.shots.insert(at, move next) catch { std.NotFound => return }
+    s.shot_seq += 1
     s.show(at)
     if s.shots.len() <= MAX_SHOTS { return }
     // The oldest goes, but not while it is what the new one was cut from.

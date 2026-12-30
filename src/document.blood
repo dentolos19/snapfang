@@ -29,6 +29,8 @@ pub struct Shot {
     files: Vec<str> = []
     /// A small copy of `image` in the window, once it is uploaded.
     thumb: ui.ImageId = ui.ImageId.none()
+    /// The pixels of that copy, once they are made. The window and the notification each upload them.
+    thumb_image: Option<image.Image> = .None
 }
 
 /// The box around a mark's points.
