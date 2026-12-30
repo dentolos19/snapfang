@@ -1,6 +1,6 @@
 # 0014. Playing Recordings in the Window
 
-- Status: Accepted
+- Status: Accepted, with Windows superseded by 0016
 - Date: 2026-12-30
 
 ## Context

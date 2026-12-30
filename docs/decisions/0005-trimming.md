@@ -1,6 +1,6 @@
 # 0005. Trimming With System Tools
 
-- Status: Accepted, with the system's own player superseded by 0014
+- Status: Accepted, with the system's own player superseded by 0014 and Windows by 0016
 - Date: 2026-12-30
 
 ## Context

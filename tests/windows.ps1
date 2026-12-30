@@ -30,7 +30,10 @@ $env:APPDATA = Join-Path $out 'AppData'
 New-Item "$env:APPDATA/snapfang" -ItemType Directory -Force | Out-Null
 Set-Content "$env:APPDATA/snapfang/settings.json" '{"has_system_keys":true}'
 
-$CTRL, $SHIFT, $WIN = 0x11, 0x10, 0x5B
+# Windows Server comes without Media Foundation, which records and plays the videos.
+if (-not (Test-Path "$env:WINDIR/System32/mfh264enc.dll")) { Install-WindowsFeature Server-Media-Foundation | Out-Null }
+
+$CTRL, $SHIFT, $WIN, $RIGHT = 0x11, 0x10, 0x5B, 0x27
 $failed = 0
 
 function Check([string]$name, [bool]$isOk, [string]$detail = '') {
@@ -78,6 +81,29 @@ function Save-Screen([string]$name) {
     $image.Save("$out/$name.png")
     $canvas.Dispose()
     $image.Dispose()
+}
+
+# The pixels of the dock, which has the button to play and the place in the video.
+function Get-Dock($window) {
+    $image = [System.Drawing.Bitmap]::new(660, 40)
+    $canvas = [System.Drawing.Graphics]::FromImage($image)
+    $canvas.CopyFromScreen([int](($window.Left + $window.Right) / 2 - 290), $window.Bottom - 66, 0, 0, $image.Size)
+    $stream = [System.IO.MemoryStream]::new()
+    $image.Save($stream, [System.Drawing.Imaging.ImageFormat]::Bmp)
+    $canvas.Dispose()
+    $image.Dispose()
+    [Convert]::ToBase64String($stream.ToArray())
+}
+
+function Get-About([string]$path) {
+    $about = (ffprobe -v error -select_streams v -show_entries 'stream=codec_name,width,height,avg_frame_rate:format=duration' -of json $path) | ConvertFrom-Json
+    $video = $about.streams[0]
+    @{ Codec = $video.codec_name; Width = $video.width; Height = $video.height; Rate = $video.avg_frame_rate; Seconds = [double]$about.format.duration }
+}
+
+# FFmpeg takes other colors for granted when a video does not name its own.
+function Save-Frame([string]$path, [double]$at, [string]$to) {
+    ffmpeg -v error -y -ss $at -i $path -frames:v 1 -vf 'scale=in_color_matrix=bt709' $to
 }
 
 function Test-Window([string]$title) {
@@ -169,16 +195,36 @@ function Test-Video([string]$name, [int]$before, [int]$width, [int]$height, [Sys
     Move-Pointer (($window.Left + $window.Right) / 2 - 190) ($window.Bottom - 46)
     Set-Button $true
     Set-Button $false
-    Check "$name plays in the window" (Wait-Until { Get-Process ffmpeg -ErrorAction Ignore } 5)
     Start-Sleep -Milliseconds 500
     Save-Screen "$name-playing"
-    Check "$name stops at its end" (Wait-Until { -not (Get-Process ffmpeg -ErrorAction Ignore) })
+    # The place in the video only moves while it plays.
+    $first = Get-Dock $window
+    Start-Sleep -Milliseconds 500
+    Check "$name plays in the window without FFmpeg" ((Get-Dock $window) -ne $first -and -not (Get-Process ffmpeg -ErrorAction Ignore))
+    Check "$name stops at its end" (Wait-Until { $first = Get-Dock $window; Start-Sleep -Milliseconds 500; (Get-Dock $window) -eq $first })
+    Save-Screen "$name-played"
     $path = (Get-Saved 'mp4')[-1].FullName
-    $about = (ffprobe -v error -select_streams v -show_entries 'stream=codec_name,width,height,avg_frame_rate:format=duration' -of json $path) | ConvertFrom-Json
-    $video, $seconds = $about.streams[0], [double]$about.format.duration
-    Check "$name plays and has every pixel" ($video.codec_name -eq 'h264' -and $video.width -eq $width -and $video.height -eq $height -and $seconds -gt 2) "$video $seconds s"
-    ffmpeg -v error -y -ss 1.5 -i $path -frames:v 1 "$out/$name-frame.png"
+    $about = Get-About $path
+    Check "$name is H.264 and has every pixel" ($about.Codec -eq 'h264' -and $about.Width -eq $width -and $about.Height -eq $height -and $about.Seconds -gt 2) ($about | ConvertTo-Json -Compress)
+    Save-Frame $path 1.5 "$out/$name-frame.png"
     Check "$name shows the screen and not the controls" ((Get-Strangers "$out/$name-frame.png" $area) -eq 0)
+
+    # Each press moves the start by a tenth of a second.
+    foreach ($i in 1..10) { Send-Keys $RIGHT }
+    $count = (Get-Saved 'mp4').Count
+    # Trim is the last button of the dock.
+    Move-Pointer (($window.Left + $window.Right) / 2 + 279) ($window.Bottom - 46)
+    Set-Button $true
+    Set-Button $false
+    $isTrimmed = Wait-Until { (Get-Saved 'mp4').Count -gt $count } 60
+    Check "$name is trimmed" $isTrimmed
+    Start-Sleep -Seconds 1
+    Save-Screen "$name-trimmed"
+    if (-not $isTrimmed) { return }
+    $cut = Get-About (Get-Saved 'mp4')[-1].FullName
+    Check "The trim of $name loses a second and no pixels" ($cut.Codec -eq 'h264' -and $cut.Width -eq $width -and $cut.Height -eq $height -and [Math]::Abs($about.Seconds - 1 - $cut.Seconds) -lt 0.1) ($cut | ConvertTo-Json -Compress)
+    Save-Frame (Get-Saved 'mp4')[-1].FullName 0.5 "$out/$name-trimmed-frame.png"
+    Check "The trim of $name shows the screen" ((Get-Strangers "$out/$name-trimmed-frame.png" $area) -eq 0)
 }
 
 $backdrop = $null
@@ -209,7 +255,11 @@ $form = [System.Windows.Forms.Form]@{ Text = 'Backdrop'; FormBorderStyle = 'None
     $backdrop = Start-Process pwsh -PassThru -NoNewWindow -ArgumentList '-NoProfile', '-EncodedCommand', $encoded
     if (-not (Wait-Until { Test-Window 'Backdrop' })) { throw 'The backdrop did not open.' }
 
+    # Only this test may use FFmpeg, so Snapfang does not get to see it.
+    $paths = $env:PATH
+    $env:PATH = ($paths -split ';' | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'ffmpeg.exe')) }) -join ';'
     $snapfang = Start-Process $app -PassThru -NoNewWindow -RedirectStandardError "$out/snapfang.log"
+    $env:PATH = $paths
     Check 'The app opens its window' (Wait-Until { Test-Window 'Snapfang' })
     Start-Sleep -Seconds 2
     Save-Screen 'start'

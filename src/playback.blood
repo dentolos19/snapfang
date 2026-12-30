@@ -1,4 +1,4 @@
-/// Plays recordings inside the window. macOS decodes them itself, and FFmpeg does it on the other systems.
+/// Plays recordings inside the window. macOS and Windows decode them in `native`, and FFmpeg does it on Linux.
 namespace snapfang
 
 /// How many frames FFmpeg sends for each second. The saved video keeps all of its own.
@@ -22,10 +22,10 @@ fn play(clip: Clip, from: f32, w: u32, h: u32, turn: |f32, [u8]| -> bool)
     fails { Failed, std.sys.IoError }
 {
     check_exists(clip.path)?
-    if std.os.target() is .MacOs { play_mac(clip, from, w, h, turn)? } else { play_ffmpeg(play_command(clip, from, w, h), from, w.to_u64() * h.to_u64() * 4, turn)? }
+    if std.os.target() is .Linux { play_ffmpeg(play_command(clip, from, w, h), from, w.to_u64() * h.to_u64() * 4, turn)? } else { play_native(clip, from, w, h, turn)? }
 }
 
-fn play_mac(clip: Clip, from: f32, w: u32, h: u32, turn: |f32, [u8]| -> bool) needs { TraySys } fails { Failed } {
+fn play_native(clip: Clip, from: f32, w: u32, h: u32, turn: |f32, [u8]| -> bool) needs { TraySys } fails { Failed } {
     let size = w.to_u64() * h.to_u64() * 4
     let pixels: Vec<u8> = Vec.filled(size, 0u8)
     let at = from.to_f64()

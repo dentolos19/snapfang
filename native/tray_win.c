@@ -1,8 +1,6 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <shellapi.h>
-#include <d3d11.h>
-#include <dxgi.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
@@ -127,47 +125,6 @@ int32_t snapfang_tray_poll(void) {
     return code;
 }
 
-// Asks for the same device as FFmpeg. Virtual machines and remote sessions can have one that knows nothing about video,
-// and FFmpeg refuses that one as well.
-static bool can_ddagrab(void) {
-    ID3D11Device *device;
-    ID3D11DeviceContext *context;
-    IUnknown *video;
-    if (FAILED(D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, NULL, 0,
-                                 D3D11_SDK_VERSION, &device, NULL, &context))) return false;
-    bool can = SUCCEEDED(ID3D11Device_QueryInterface(device, &IID_ID3D11VideoDevice, (void **)&video));
-    if (can) {
-        IUnknown_Release(video);
-        can = SUCCEEDED(ID3D11DeviceContext_QueryInterface(context, &IID_ID3D11VideoContext, (void **)&video));
-        if (can) IUnknown_Release(video);
-    }
-    ID3D11DeviceContext_Release(context);
-    ID3D11Device_Release(device);
-    return can;
-}
-
-int32_t snapfang_output_at(int32_t x, int32_t y) {
-    IDXGIFactory1 *factory;
-    IDXGIAdapter *adapter;
-    IDXGIOutput *output;
-    int32_t found = -1;
-    if (!can_ddagrab()) return -1;
-    if (FAILED(CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&factory))) return -1;
-    // FFmpeg records with the first graphics card, so only its displays count.
-    if (SUCCEEDED(IDXGIFactory1_EnumAdapters(factory, 0, &adapter))) {
-        for (UINT i = 0; found < 0 && SUCCEEDED(IDXGIAdapter_EnumOutputs(adapter, i, &output)); i++) {
-            DXGI_OUTPUT_DESC about;
-            if (SUCCEEDED(IDXGIOutput_GetDesc(output, &about)) && PtInRect(&about.DesktopCoordinates, (POINT){x, y})) {
-                found = (int32_t)i;
-            }
-            IDXGIOutput_Release(output);
-        }
-        IDXGIAdapter_Release(adapter);
-    }
-    IDXGIFactory1_Release(factory);
-    return found;
-}
-
 float snapfang_main_display_height(void) { return 0.0f; }
 
 static uint8_t *captured_rgba;
@@ -207,6 +164,11 @@ static uint8_t *read_desktop(RECT area) {
     // Swaps blue and red, and leaves nothing see-through.
     for (size_t i = 0; i < count; i++) pixels[i] = 0xff000000u | (pixels[i] & 0xff00u) | (pixels[i] & 0xffu) << 16 | (pixels[i] >> 16 & 0xffu);
     return (uint8_t *)pixels;
+}
+
+void snapfang_capture_keep(uint8_t *rgba, size_t rgba_len) {
+    forget_capture();
+    captured_rgba = rgba, captured_len = rgba_len;
 }
 
 int32_t snapfang_capture_take(int32_t x, int32_t y, int32_t w, int32_t h, int32_t exclude_self, int32_t *out_w, int32_t *out_h) {
@@ -345,14 +307,3 @@ void snapfang_take_keys(const uint8_t *keys, size_t keys_len) {
     if (hook_thread) WaitForSingleObject(ready, INFINITE);
     CloseHandle(ready);
 }
-
-void snapfang_video_open(const uint8_t *path, size_t path_len, double from, double to, int32_t w, int32_t h) {
-    (void)path, (void)path_len, (void)from, (void)to, (void)w, (void)h;
-}
-
-int32_t snapfang_video_frame(uint8_t *rgba, size_t rgba_len, double *at) {
-    (void)rgba, (void)rgba_len, (void)at;
-    return -2;
-}
-
-void snapfang_video_close(void) {}

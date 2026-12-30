@@ -14,8 +14,6 @@ int32_t snapfang_tray_is_shown(void);
 void snapfang_tray_set(const uint8_t *menu, size_t menu_len, const uint8_t *title, size_t title_len, int32_t is_recording);
 // The code that was chosen or sent since the last call, or -1.
 int32_t snapfang_tray_poll(void);
-// The number FFmpeg gives the display at a point on Windows, or -1.
-int32_t snapfang_output_at(int32_t x, int32_t y);
 // How high the main display of macOS is in points, or 0 when that is unknown.
 float snapfang_main_display_height(void);
 // Captures a whole display and keeps the picture for `snapfang_capture_copy`. macOS takes the display at the area, in
@@ -24,6 +22,8 @@ float snapfang_main_display_height(void);
 int32_t snapfang_capture_take(int32_t x, int32_t y, int32_t w, int32_t h, int32_t exclude_self, int32_t *out_w, int32_t *out_h);
 // Writes the kept picture to `rgba` and forgets it, even when it does not fit. Returns 0 when nothing was written.
 int32_t snapfang_capture_copy(uint8_t *rgba, size_t rgba_len);
+// Keeps a picture made with `malloc` for `snapfang_capture_copy`. Only for the other file of Windows.
+void snapfang_capture_keep(uint8_t *rgba, size_t rgba_len);
 // Moves a file to the Trash of macOS or the Recycle Bin of Windows. Returns 0 when it stays where it is.
 int32_t snapfang_trash(const uint8_t *path, size_t path_len);
 // Puts a PNG on the clipboard of macOS or Windows. Returns 0 when that fails.
@@ -34,7 +34,19 @@ void snapfang_open_terminal(void);
 // macOS only stops answering its own. Windows has to be asked for each press: every line of `keys` is the code to poll,
 // the key, and the modifiers, which are Ctrl 1, Shift 2, Alt 4, and Win 8.
 void snapfang_take_keys(const uint8_t *keys, size_t keys_len);
-// Plays a video of macOS from one second to another, without showing it. The other systems use FFmpeg.
+// Starts to record an area of the desktop of Windows, in pixels, to an MP4. An empty area is the display of the pointer.
+// Other systems use a tool.
+void snapfang_record_start(const uint8_t *path, size_t path_len, int32_t x, int32_t y, int32_t w, int32_t h);
+// Starts to write what a video of Windows shows from one second to another to a new MP4. Other systems use a tool.
+void snapfang_trim_start(const uint8_t *path, size_t path_len, const uint8_t *to_path, size_t to_path_len, double from, double to);
+// Whether the recording or trim that was started last still runs.
+int32_t snapfang_job_is_running(void);
+// Stops it and waits until its file is finished. Returns 0 when that is a whole video, and otherwise an error of Windows.
+int32_t snapfang_job_stop(void);
+// Keeps the frame that a video of Windows shows at a second for `snapfang_capture_copy`, at most 1600 wide.
+// Returns 1 with its size in pixels and the length of the video, and 0 when it cannot be read. Other systems use a tool.
+int32_t snapfang_video_peek(const uint8_t *path, size_t path_len, double at, int32_t *w, int32_t *h, double *seconds);
+// Plays a video of macOS or Windows from one second to another, without showing it. Linux uses FFmpeg.
 void snapfang_video_open(const uint8_t *path, size_t path_len, double from, double to, int32_t w, int32_t h);
 // Writes how far the video is to `at`, and the frame of that moment to `rgba` when there is a new one.
 // Returns 1 for a new frame, 0 for none, -1 at the end, and -2 when the video cannot be played.

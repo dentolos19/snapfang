@@ -1,4 +1,4 @@
-/// Records the screen to a video with a tool that runs beside the app until it is told to stop.
+/// Records the screen to a video until it is told to stop: in `native` on Windows, and otherwise with a tool beside the app.
 namespace snapfang
 
 /// Runs a recorder until it reads `q`, its input closes, or the recorder ends by itself.
@@ -14,8 +14,8 @@ const ENCODER: [str; 8] = ["-c:v", "libx264", "-crf", "18", "-preset", "veryfast
 const EVEN_SIZE: str = "crop=trunc(iw/2)*2:trunc(ih/2)*2"
 
 /// Which part of the screen to record. None is all of it.
-/// Windows and X11 count in pixels, macOS and Wayland in points. macOS also counts from the main display,
-/// so it takes `whole`, the display on which the part was chosen. So does `gdigrab`. The others leave it empty.
+/// Windows and X11 count in pixels, macOS and Wayland in points. macOS and Windows also count from the main display,
+/// so they take `whole`, the display on which the part was chosen. Linux leaves it empty.
 fn record_area(os: std.os.Os, is_wayland: bool, whole: ui.Rect, part: Option<Selection>) -> Option<ui.Rect> {
     let .Some(chosen) = part else { return if whole.w > 0.0 { .Some(whole) } else { .None } }
     let area = if os is .MacOs || is_wayland { chosen.points } else { chosen.pixels }
@@ -24,25 +24,14 @@ fn record_area(os: std.os.Os, is_wayland: bool, whole: ui.Rect, part: Option<Sel
     .Some(ui.Rect.new((whole.x + area.x).floor(), (whole.y + area.y).floor(), w, h))
 }
 
-/// The command that records to `path` until `q` is written to it.
-/// `tool` is only read on Linux, and `output`, the number of the display, only on Windows. Below 0, `ddagrab` cannot record it.
-pub fn record_command(os: std.os.Os, tool: str, output: i32, area: Option<ui.Rect>, path: str) -> Vec<str> {
+/// The command that records to `path` until `q` is written to it. `tool` is only read on Linux, and Windows needs none.
+pub fn record_command(os: std.os.Os, tool: str, area: Option<ui.Rect>, path: str) -> Vec<str> {
     let at = area ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
     let (x, y, w, h) = (at.x.to_i64(), at.y.to_i64(), at.w.to_i64(), at.h.to_i64())
     let is_part = area is .Some(_)
     let recorder: Vec<str> = match os {
         .MacOs => ["/usr/sbin/screencapture", "-v", "-x", "-R", "$x,$y,$w,$h"]
-        .Windows => if output < 0 {
-            [
-                "ffmpeg", "-loglevel", "error", "-f", "gdigrab", "-framerate", "60", "-offset_x", "$x", "-offset_y", "$y",
-                "-video_size", "${w}x$h", "-i", "desktop", "-vf", EVEN_SIZE,
-            ]
-        } else {
-            let part = if is_part { ":offset_x=$x:offset_y=$y:video_size=${w}x$h" } else { "" }
-            let source = "ddagrab=framerate=60:output_idx=$output$part,hwdownload,format=bgra,$EVEN_SIZE"
-            ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", source]
-        }
-        .Linux | .Wasm => match tool {
+        _ => match tool {
             "gpu-screen-recorder" => if is_part {
                 ["gpu-screen-recorder", "-w", "region", "-region", "${w}x$h+$x+$y", "-f", "60", "-q", "ultra", "-o"]
             } else {
@@ -70,8 +59,6 @@ pub fn record_command(os: std.os.Os, tool: str, output: i32, area: Option<ui.Rec
     }
     if recorder[0] == "ffmpeg" { for part in ENCODER { recorder.push(part.clone()) } }
     recorder.push(path.clone())
-    // ffmpeg reads `q` on its own, and Windows has no signal to send it.
-    if os is .Windows { return move recorder }
     let command: Vec<str> = ["/bin/sh", "-c", RECORD_SCRIPT, "sh"]
     for part in recorder { command.push(part.clone()) }
     move command
@@ -86,42 +73,62 @@ fn recorder() -> str needs { std.sys.Env, std.sys.Fs } fails { Failed } {
         } else {
             ["gpu-screen-recorder", "ffmpeg"]
         }
-        .Windows => ["ffmpeg"]
         _ => return ""
     }
     first_installed(tools.view_of(), "record the screen")?
 }
 
-/// Runs the window beside `child` until `turn`, which gets how often `every_ms` has passed, says to stop or the child ends.
-/// Returns whether the child still runs.
-fn run_beside(mut child: std.sys.PipeChild, every_ms: u64, turn: |u64| -> bool) -> bool
-    needs { std.sys.Clock, std.sys.Process }
-{
+/// Runs the window beside other work until `turn`, which gets how often `every_ms` has passed, says to stop or the work ends.
+/// Returns whether the work still runs.
+fn run_beside(every_ms: u64, turn: |u64| -> bool, is_alive: || -> bool) -> bool needs { std.sys.Clock } {
     let timer = std.time.Timer.start()
     let (count, is_running) = (0u64, true)
     while is_running && turn(count) {
         let now = timer.elapsed_ms() / every_ms
         if now == count { continue }
         count = now
-        is_running = try {
-            // Fails once the child is gone.
-            child.write_all("\n")?
-            true
-        } catch { std.sys.IoError { .. } => false }
+        is_running = is_alive()
     }
     is_running
 }
 
+/// Whether `child` still reads what is written to it.
+fn is_reading(mut child: std.sys.PipeChild) -> bool needs { std.sys.Process } {
+    try {
+        child.write_all("\n")?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// What Windows says when a part of it is missing.
+const NOT_INSTALLED: i32 = -2147024770
+
+/// Ends the recording or trim in `native` and waits for its file.
+fn finish_job(what: str) needs { TraySys } fails { Failed } {
+    match TraySys.job_stop() {
+        0 => {}
+        NOT_INSTALLED => fail Failed { message: "Install the Media Feature Pack in the optional features of Windows." }
+        code => fail Failed { message: "The $what failed with error $code of Windows." }
+    }
+}
+
 /// Records until the user stops it, and returns the path of the video.
 /// `turn` runs the window once and returns whether to go on.
-pub fn record(output: i32, area: Option<ui.Rect>, turn: |u64| -> bool) -> str
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process }
+pub fn record(area: Option<ui.Rect>, turn: |u64| -> bool) -> str
+    needs { TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process }
     fails { Failed, std.sys.IoError }
 {
     let path = new_path(if std.os.target() is .MacOs { "mov" } else { "mp4" })?
-    let command = std.sys.argv_command(record_command(std.os.target(), recorder()?, output, area, path))
+    if std.os.target() is .Windows {
+        let at = area ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+        TraySys.record_start(path, at.x.to_i32(), at.y.to_i32(), at.w.to_i32(), at.h.to_i32())
+        let _ = run_beside(1000, turn) { TraySys.job_is_running() != 0 }
+        finish_job("recording")?
+        return move path
+    }
+    let command = std.sys.argv_command(record_command(std.os.target(), recorder()?, area, path))
     let child = std.sys.spawn_stdin(command)?
-    let is_running = run_beside(mut child, 1000, turn)
+    let is_running = run_beside(1000, turn) { is_reading(mut child) }
     // A recorder that already ended has nothing left to stop.
     if is_running { try { child.write_all("q\n")? } catch { std.sys.IoError { .. } => is_running = false } }
     let result = child.close()?

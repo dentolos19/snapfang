@@ -1,4 +1,4 @@
-/// Looks into recordings and trims them with tools that run beside the app. Blood cannot read video.
+/// Looks into recordings and trims them: in `native` on Windows, and otherwise with tools beside the app. Blood cannot read video.
 namespace snapfang
 
 /// A recording that is open in the window. Times are in seconds.
@@ -55,7 +55,7 @@ fn decimal(seconds: f32) -> str {
     "${ms / 1000}.$zeros$rest"
 }
 
-/// The command that writes the frame of `path` at `at` seconds to `to`.
+/// The command that writes the frame of `path` at `at` seconds to `to`. Windows needs none.
 fn peek_command(os: std.os.Os, path: str, at: f32, to: str) -> Vec<str> {
     if os is .MacOs { return ["/usr/bin/osascript", "-l", "JavaScript", "-e", MAC_PEEK, path.clone(), decimal(at), to.clone()] }
     ["ffmpeg", "-hide_banner", "-ss", decimal(at), "-i", path.clone(), "-frames:v", "1", "-vf", "scale='min(1600,iw)':-2", to.clone()]
@@ -72,9 +72,10 @@ fn printed_length(text: str) -> Option<f32> {
 
 /// The frame of the video at `at` seconds, how long the video runs, and whether it is large.
 fn peek(path: str, at: f32) -> (image.Image, f32, bool)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process }
+    needs { TraySys, std.sys.Env, std.sys.Fs, std.sys.Process }
     fails { Failed, image.Error, std.sys.IoError }
 {
+    if std.os.target() is .Windows { return peek_native(path, at)? }
     let dir = std.r#test.TempDir.with_prefix("snapfang")?
     defer dir.close_quiet()
     let to = std.path.join(dir.path(), "frame.png")
@@ -90,8 +91,18 @@ fn peek(path: str, at: f32) -> (image.Image, f32, bool)
     (move frame, seconds.to_f32(), printed.ends_with("true"))
 }
 
+fn peek_native(path: str, at: f32) -> (image.Image, f32, bool) needs { TraySys } fails { Failed } {
+    let (w, h, seconds) = (0i32, 0i32, 0.0f64)
+    let is_read = TraySys.video_peek(path, at.to_f64(), mut w, mut h, mut seconds) != 0
+    let size = if is_read { w.to_u64() * h.to_u64() * 4 } else { 0 }
+    let pixels: Vec<u8> = Vec.filled(size, 0u8)
+    let is_copied = is_read && { let into = pixels.slice_mut(0, size); TraySys.capture_copy(mut into) != 0 }
+    if !is_copied { fail Failed { message: "The video could not be read." } }
+    (image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels }, seconds.to_f32(), false)
+}
+
 /// The recording at `path`, ready for the filmstrip. Shows a blank picture when nothing here can read it.
-fn open_video(path: str) -> Shot needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+fn open_video(path: str) -> Shot needs { TraySys, std.sys.Env, std.sys.Fs, std.sys.Process } {
     let (frame, seconds, is_large) = try { peek(path, 0.0)? } catch {
         Failed { .. } | std.sys.IoError { .. } | image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => {
             let pixels: Vec<u8> = Vec.filled(640 * 360 * 4, 32u8)
@@ -102,7 +113,7 @@ fn open_video(path: str) -> Shot needs { std.sys.Env, std.sys.Fs, std.sys.Proces
     Shot { image: move frame, clip: .Some(Clip { path: path.clone(), seconds, is_large, end: seconds }) }
 }
 
-/// The command that writes `length` seconds of `path` from `start` on to `to`.
+/// The command that writes `length` seconds of `path` from `start` on to `to`. Windows needs none.
 /// It encodes again, because a plain copy would keep frames from before the start inside the file.
 fn trim_command(os: std.os.Os, clip: Clip, to: str) -> Vec<str> {
     let (start, length) = (decimal(clip.start), decimal(clip.end - clip.start))
@@ -120,7 +131,7 @@ fn trim_command(os: std.os.Os, clip: Clip, to: str) -> Vec<str> {
 /// Saves what the trim keeps as a new video and returns its path. The original stays as it is.
 /// `turn` runs the window once and returns whether to go on.
 fn trim(clip: Clip, turn: |u64| -> bool) -> str
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process }
+    needs { TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process }
     fails { Failed, std.sys.IoError }
 {
     check_exists(clip.path)?
@@ -129,8 +140,20 @@ fn trim(clip: Clip, turn: |u64| -> bool) -> str
     let dir = std.r#test.TempDir.new_in(folder()?, ".trim")?
     defer dir.close_quiet()
     let part = std.path.join(dir.path(), std.path.file_name(path) ?? "trim")
+    if std.os.target() is .Windows {
+        TraySys.trim_start(clip.path, part, clip.start.to_f64(), clip.end.to_f64())
+        let is_stopped = run_beside(100, turn) { TraySys.job_is_running() != 0 }
+        if is_stopped {
+            let _ = TraySys.job_stop()
+            fail Failed { message: "The trim was stopped." }
+        }
+        finish_job("trim")?
+        std.sys.Fs.rename(part, path)?
+        return move path
+    }
     let child = std.sys.spawn_stdin(std.sys.argv_command(trim_command(std.os.target(), clip, part)))?
-    if run_beside(mut child, 100, turn) {
+    let is_stopped = run_beside(100, turn) { is_reading(mut child) }
+    if is_stopped {
         child.abort()
         fail Failed { message: "The trim was stopped." }
     }

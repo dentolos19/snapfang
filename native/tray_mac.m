@@ -135,11 +135,6 @@ int32_t snapfang_tray_poll(void) {
     return code;
 }
 
-int32_t snapfang_output_at(int32_t x, int32_t y) {
-    (void)x, (void)y;
-    return -1;
-}
-
 float snapfang_main_display_height(void) {
     @autoreleasepool {
         return NSScreen.screens.count > 0 ? (float)NSScreen.screens.firstObject.frame.size.height : 0.0f;
@@ -388,4 +383,22 @@ void snapfang_video_close(void) {
     [player pause];
     if (end_watcher) [NSNotificationCenter.defaultCenter removeObserver:end_watcher];
     player = nil, frames = nil, end_watcher = nil;
+}
+
+// Only Windows records, trims, and reads videos in here. src/record.blood and src/video.blood run a tool instead.
+void snapfang_record_start(const uint8_t *path, size_t path_len, int32_t x, int32_t y, int32_t w, int32_t h) {
+    (void)path, (void)path_len, (void)x, (void)y, (void)w, (void)h;
+}
+
+void snapfang_trim_start(const uint8_t *path, size_t path_len, const uint8_t *to_path, size_t to_path_len, double from, double to) {
+    (void)path, (void)path_len, (void)to_path, (void)to_path_len, (void)from, (void)to;
+}
+
+int32_t snapfang_job_is_running(void) { return 0; }
+
+int32_t snapfang_job_stop(void) { return -1; }
+
+int32_t snapfang_video_peek(const uint8_t *path, size_t path_len, double at, int32_t *w, int32_t *h, double *seconds) {
+    (void)path, (void)path_len, (void)at, (void)w, (void)h, (void)seconds;
+    return 0;
 }

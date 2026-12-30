@@ -39,6 +39,7 @@ test "crop stays inside the image and refuses an empty area" {
 }
 
 test "every system's commands end in the file" {
+    // Windows records without a command.
     for os in [std.os.Os.MacOs, std.os.Os.Windows, std.os.Os.Linux] {
         for tool in ["spectacle", "gnome-screenshot", "grim", "maim"] {
             let argv = capture_command(os, tool, ui.Rect.new(0.0, 0.0, 10.0, 10.0), "/tmp")
@@ -46,12 +47,11 @@ test "every system's commands end in the file" {
         }
         for tool in ["gpu-screen-recorder", "wf-recorder", "ffmpeg"] {
             for area in [Option<ui.Rect>.None, .Some(ui.Rect.new(8.0, 6.0, 20.0, 10.0))] {
-                for output in [0i32, -1i32] {
-                    let argv = record_command(os, tool, output, area, "/tmp/video.mp4")
-                    assert argv[argv.len() - 1] == "/tmp/video.mp4"
-                    // An option without its value would swallow the path.
-                    assert os is .MacOs || !argv[argv.len() - 2].starts_with("-") || argv[argv.len() - 2] == "-o" || argv[argv.len() - 2] == "-f"
-                }
+                if os is .Windows { continue }
+                let argv = record_command(os, tool, area, "/tmp/video.mp4")
+                assert argv[argv.len() - 1] == "/tmp/video.mp4"
+                // An option without its value would swallow the path.
+                assert os is .MacOs || !argv[argv.len() - 2].starts_with("-") || argv[argv.len() - 2] == "-o" || argv[argv.len() - 2] == "-f"
             }
         }
     }
@@ -320,9 +320,10 @@ test "every frame that FFmpeg writes is shown at its time" {
     }
 }
 
-test "every system's video commands end in the file, and FFmpeg's length is read" {
+test "the video commands end in the file, and FFmpeg's length is read" {
     let clip = Clip { path: "/tmp/in.mp4", seconds: 9.0, start: 1.5, end: 4.0 }
-    for os in [std.os.Os.MacOs, std.os.Os.Windows, std.os.Os.Linux] {
+    // Windows does all of this without a command.
+    for os in [std.os.Os.MacOs, std.os.Os.Linux] {
         let peeked = peek_command(os, clip.path, 1.5, "/tmp/frame.png")
         assert peeked[peeked.len() - 1] == "/tmp/frame.png"
         let argv = trim_command(os, clip, "/tmp/out.mp4")
@@ -335,6 +336,13 @@ test "every system's video commands end in the file, and FFmpeg's length is read
     }
     assert printed_length("  Duration: 01:02:03.50, start: 0.0") is .Some(seconds) && seconds == 3723.5
     assert printed_length("  Duration: N/A, start") is .None && printed_length("") is .None
+}
+
+test "a video that cannot be read opens as a blank picture" {
+    provide { std.sys.Host, TraySys } {
+        let shot = open_video("/snapfang/gone.mp4")
+        assert shot.image.w == 640u32 && shot.clip is .Some(clip) && clip.seconds == 0.0 && !clip.is_trimmed()
+    }
 }
 
 test "a letter picks its tool once there is a screenshot" {

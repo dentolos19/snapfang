@@ -135,12 +135,11 @@ fn record_screen(
 {
     let is_open = true
     s.notice = try {
-        let (whole, output) = (display_area(display)?, 0i32)
+        let whole = display_area(display)?
         if std.os.target() is .Windows && display is .Some(at) {
             let frame = at.frame_rect()
-            output = TraySys.output_at(frame.x.to_i32(), frame.y.to_i32())
-            // The other way to record sees all displays as one. The corner is already in pixels, the size is not.
-            if output < 0 { whole = ui.Rect.new(frame.x, frame.y, (frame.w * at.scale).round(), (frame.h * at.scale).round()) }
+            // The corner is already in pixels, the size is not.
+            whole = ui.Rect.new(frame.x, frame.y, (frame.w * at.scale).round(), (frame.h * at.scale).round())
         }
         let area = record_area(std.os.target(), is_wayland(), whole, part)
         let controls = open_controls(display, part)
@@ -148,7 +147,7 @@ fn record_screen(
         // With nothing else to stop it, a recording needs the Stop button in the window.
         if s.is_visible && controls.is_empty() && !has_tray() && !s.hotkeys.contains(.Record) { window.set_visible(true) }
         let panel = ui.Scene.new<Msg>(CONTROLS_WIDTH, CONTROLS_HEIGHT)
-        let path = record(output, area) { seconds =>
+        let path = record(area) { seconds =>
             if !(s.recording is .Some(last) && last == seconds) {
                 s.recording = .Some(seconds)
                 show_in_tray(s.recording)
@@ -224,7 +223,7 @@ fn trim_shot(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State) -> b
 }
 
 /// Shows the frame where the held handle of the trim is.
-fn show_frame(mut s: State) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+fn show_frame(mut s: State) needs { TraySys, std.sys.Env, std.sys.Fs, std.sys.Process } {
     s.is_frame_stale = false
     let .Some(clip) = s.clip() else { return }
     try {
