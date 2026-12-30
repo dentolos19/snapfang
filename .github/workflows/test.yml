@@ -1,0 +1,34 @@
+name: Quality Gate
+run-name: Quality Gate
+on:
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: Test-${{ github.event_name == 'pull_request' && github.ref_name || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  code:
+    name: Check Code (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-24.04, windows-latest]
+    steps:
+      - name: Checkout Source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Project
+        uses: ./.github/actions/setup
+
+      - name: Check Code
+        run: just check
+
+      - name: Run Tests
+        run: just test

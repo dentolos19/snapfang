@@ -1,0 +1,40 @@
+name: Setup Project
+description: Installs Blood, just, and what each system needs to build Snapfang.
+runs:
+  using: composite
+  steps:
+    - name: Setup Just
+      uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+
+    # Without these, Blood still builds on Linux, but the app cannot open a window. The static renderer keeps the
+    # binary from needing `libwgpu_native.so` on the user's system.
+    - name: Setup Linux Libraries
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install --yes --no-install-recommends clang-19 libdbus-1-dev libfontconfig-dev libfreetype-dev \
+          libharfbuzz-dev libwayland-dev libxcb-randr0-dev libxcb1-dev libxkbcommon-dev mesa-vulkan-drivers
+        curl --fail --silent --show-error --location --output "$RUNNER_TEMP/wgpu.zip" \
+          https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
+        echo "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  $RUNNER_TEMP/wgpu.zip" | sha256sum --check
+        sudo unzip -q "$RUNNER_TEMP/wgpu.zip" 'include/*' lib/libwgpu_native.a -d /usr/local
+        echo "BLOOD_CC=clang-19" >> "$GITHUB_ENV"
+
+    - name: Setup Blood
+      if: runner.os != 'Windows'
+      uses: anomalyco/blood/.github/actions/setup-blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d # v0.0.26
+
+    # Blood's own action does not support Windows yet.
+    - name: Setup Blood on Windows
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $installer = "$env:RUNNER_TEMP\install.ps1"
+        Invoke-WebRequest https://raw.githubusercontent.com/anomalyco/blood/5e39bf1df33b6f948a10ad29dc8060682bf0233d/tools/install/install.ps1 -OutFile $installer
+        & $installer -Version 0.0.26 -NoPathUpdate
+        "$env:LOCALAPPDATA\Programs\Blood\bin" >> $env:GITHUB_PATH
+
+    - name: Install Dependencies
+      shell: bash
+      run: just install

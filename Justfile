@@ -7,8 +7,14 @@ dotenv_file := if environment == "" { ".env" } else { ".env." + environment }
 
 setup: install
 
+[unix]
 install:
     blood toolchain install 0.0.26
+    blood pkg fetch
+
+# Blood cannot install toolchains on Windows yet, so its installer has to provide 0.0.26.
+[windows]
+install:
     blood pkg fetch
 
 [positional-arguments]

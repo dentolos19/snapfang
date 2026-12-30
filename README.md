@@ -17,6 +17,8 @@ It is written in [Blood](https://github.com/anomalyco/blood) and uses the captur
 - **Annotation**: Arrows, boxes, pen, text, solid redaction, and crop, with undo. Select a mark again to move, recolor, or delete it.
 - **Trimming**: Cuts the start and end off a recording and keeps the original.
 - **Filmstrip**: Keeps the last eight screenshots and recordings open, so you can go back to one.
+- **Deleting**: Takes a screenshot or recording out of the app and moves its file to the Trash or Recycle Bin.
+- **Settings**: Choose your own keys, whether the window hides while you select a region, whether it opens after a capture, and whether screenshots are copied right away.
 - **Output**: Copies a screenshot to the clipboard, or saves everything to `Pictures/Snapfang`.
 
 ## Shortcuts
@@ -28,9 +30,9 @@ It is written in [Blood](https://github.com/anomalyco/blood) and uses the captur
 | Record        | `Ctrl + Shift + 3` | `snapfang record`        |
 | Record Region | `Ctrl + Shift + 4` | `snapfang record-region` |
 
-The keys work while Snapfang is open or in the tray. On Linux, bind your own keys to the commands in the system settings. The key or command of either recording also stops the one that runs.
+These are the default keys, and you can change them in the settings. They work while Snapfang is open or in the tray. On Linux, bind your own keys to the commands in the system settings. The key or command of either recording also stops the one that runs.
 
-In the window, press `S`, `A`, `B`, `P`, `T`, `R`, or `C` for Select, Arrow, Box, Pen, Text, Redact, or Crop.
+In the window, press `S`, `A`, `B`, `P`, `T`, `R`, or `C` for Select, Arrow, Box, Pen, Text, Redact, or Crop. `Cmd + ,` opens the settings and `Cmd + Delete` deletes the open screenshot or recording, with `Ctrl` instead of `Cmd` on Windows and Linux. Right-click a screenshot, a recording, a mark, or a capture button to see what you can do with it.
 
 ## Tech Stack
 
@@ -41,7 +43,7 @@ In the window, press `S`, `A`, `B`, `P`, `T`, `R`, or `C` for Select, Arrow, Box
 
 ### Prerequisites
 
-- [Blood](https://github.com/anomalyco/blood) and a C compiler
+- [Blood](https://github.com/anomalyco/blood) and a C compiler, and on Windows exactly Blood 0.0.26
 - [just](https://just.systems)
 - **macOS**: Screen Recording permission for the app or terminal that starts Snapfang
 - **Windows**: FFmpeg 6 or newer, for recording and trimming
@@ -49,7 +51,9 @@ In the window, press `S`, `A`, `B`, `P`, `T`, `R`, or `C` for Select, Arrow, Box
 - **Linux, Recording**: `gpu-screen-recorder`, `wf-recorder` (Wayland), or `ffmpeg` (X11)
 - **Linux, Trimming**: `ffmpeg`
 - **Linux, Clipboard**: `wl-clipboard` (Wayland) or `xclip` (X11)
-- **Linux, Tray**: The D-Bus development package, such as `libdbus-1-dev`, when you build the app, and on GNOME the AppIndicator extension
+- **Linux, Deleting Files**: `gio`, which most desktops have
+- **Linux, Tray**: On GNOME, the AppIndicator extension
+- **Linux, Building**: Clang 19 or newer, a Vulkan driver, [`wgpu-native`](https://github.com/gfx-rs/wgpu-native) 29 in `/usr/local`, and the development packages in [`action.yml`](.github/actions/setup/action.yml). Without them the app builds but cannot open a window
 
 ### Setup
 
@@ -70,6 +74,12 @@ In the window, press `S`, `A`, `B`, `P`, `T`, `R`, or `C` for Select, Arrow, Box
    ```sh
    just build
    ```
+
+### Canary Builds
+
+The [canary release](https://github.com/dentolos19/snapfang/releases/tag/canary) has the latest build for macOS on Apple silicon, and for Windows and Linux on x64. Run the `Canary Build` workflow to replace it.
+
+The builds are not signed. On macOS, open the app once, then choose **Open Anyway** in System Settings under Privacy & Security. On Windows, choose **More info**, then **Run anyway**.
 
 ### Installation on macOS
 
