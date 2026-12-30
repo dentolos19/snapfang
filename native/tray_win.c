@@ -202,3 +202,10 @@ int32_t snapfang_copy_png(const uint8_t *png, size_t png_len) {
     if (owner) DestroyWindow(owner);
     return is_copied;
 }
+
+void snapfang_open_terminal(void) {
+    // A pipe or a file already gets the text.
+    if (GetStdHandle(STD_OUTPUT_HANDLE) || !AttachConsole(ATTACH_PARENT_PROCESS)) return;
+    HANDLE screen = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (screen != INVALID_HANDLE_VALUE) SetStdHandle(STD_OUTPUT_HANDLE, screen);
+}

@@ -20,6 +20,8 @@ int32_t snapfang_output_at(int32_t x, int32_t y);
 int32_t snapfang_trash(const uint8_t *path, size_t path_len);
 // Puts a PNG on the clipboard of macOS or Windows. Returns 0 when that fails.
 int32_t snapfang_copy_png(const uint8_t *png, size_t png_len);
+// Lets text reach the terminal that started the app. Windows cuts apps with a window off from it.
+void snapfang_open_terminal(void);
 
 #define TRAY_ICON_SIZE 32
 
