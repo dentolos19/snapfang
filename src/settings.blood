@@ -10,7 +10,7 @@ struct Shortcut {
     code: u32
     /// What is printed on it.
     name: str
-    /// The bits of `MODIFIERS`.
+    /// The bits of `MAC_MODIFIERS` or `OTHER_MODIFIERS`.
     mods: u32
 }
 
@@ -23,13 +23,15 @@ struct Settings {
     keys: Vec<Shortcut> = default_keys(std.os.target())
 }
 
-/// Each modifier as Blood reports it, with its name on macOS and on the other systems.
-const MODIFIERS: [(u32, str, str); 4] = [(8u32, "Ctrl", "Ctrl"), (4u32, "Option", "Alt"), (2u32, "Shift", "Shift"), (1u32, "Cmd", "Win")]
+/// Each modifier as Blood reports it, in the order they are written. Outside macOS, Blood reports Ctrl as Cmd.
+const MAC_MODIFIERS: [(u32, str); 4] = [(8u32, "Ctrl"), (4u32, "Option"), (2u32, "Shift"), (1u32, "Cmd")]
+const OTHER_MODIFIERS: [(u32, str); 4] = [(1u32, "Ctrl"), (4u32, "Alt"), (2u32, "Shift"), (8u32, "Win")]
 
 /// Ctrl + Shift + 1, 2, 3, and 4 as each system numbers its keys.
 fn default_keys(os: std.os.Os) -> Vec<Shortcut> {
     let first: u32 = if os is .Windows { 0x31 } else { 18 }
-    [Shortcut { code: first + i.to_u32(), name: "${i + 1}", mods: 10u32 } for i in 0..MODES.len()]
+    let mods: u32 = if os is .MacOs { 10 } else { 3 }
+    [Shortcut { code: first + i.to_u32(), name: "${i + 1}", mods } for i in 0..MODES.len()]
 }
 
 /// The keys that were pressed, if they can start a capture: a function key, or another key with more than Shift.
@@ -49,10 +51,10 @@ fn pressed_keys(os: std.os.Os, event: ui.engine.HostEvent) -> Option<Shortcut> {
 }
 
 /// What to press, one key at a time.
-fn Shortcut.caps(keys: Shortcut) -> Vec<str> {
+fn Shortcut.caps(keys: Shortcut, os: std.os.Os) -> Vec<str> {
     let caps: Vec<str> = []
-    for (bit, mac, other) in MODIFIERS {
-        if (keys.mods & bit) != 0u32 { caps.push(if std.os.target() is .MacOs { mac.clone() } else { other.clone() }) }
+    for (bit, name) in if os is .MacOs { MAC_MODIFIERS } else { OTHER_MODIFIERS } {
+        if (keys.mods & bit) != 0u32 { caps.push(name.clone()) }
     }
     caps.push(keys.name.clone())
     move caps
@@ -160,7 +162,7 @@ fn keys_row(s: State, mut v: ui.View<Msg>, i: u64) {
             if is_learning {
                 v.text("wait", "Press new keys, or Escape", v.style(text_style(12.0, ui.FACE_MEDIUM, INK)))
             } else {
-                for cap in s.settings.keys[i].caps() { key_cap(mut v, cap) }
+                for cap in s.settings.keys[i].caps(std.os.target()) { key_cap(mut v, cap) }
             }
         }
         v.on_click(.Learn(i))

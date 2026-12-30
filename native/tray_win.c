@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <shellapi.h>
+#include <d3d11.h>
 #include <dxgi.h>
 #include <stdlib.h>
 #include <string.h>
@@ -130,7 +131,12 @@ int32_t snapfang_output_at(int32_t x, int32_t y) {
     IDXGIFactory1 *factory;
     IDXGIAdapter *adapter;
     IDXGIOutput *output;
+    ID3D11Device *device;
     int32_t found = -1;
+    // FFmpeg asks for the same device. Virtual machines and remote sessions often have none.
+    if (FAILED(D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, NULL, 0,
+                                 D3D11_SDK_VERSION, &device, NULL, NULL))) return -1;
+    ID3D11Device_Release(device);
     if (FAILED(CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&factory))) return -1;
     // FFmpeg records with the first graphics card, so only its displays count.
     if (SUCCEEDED(IDXGIFactory1_EnumAdapters(factory, 0, &adapter))) {

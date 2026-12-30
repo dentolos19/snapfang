@@ -25,7 +25,7 @@ Package {
         windows: Link {
             c_sources: ["native/tray_win.c"]
             c_flags: ["-std=c23", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS", "-Wall", "-Wextra"]
-            libs: ["shell32", "user32", "gdi32", "dxgi", "dxguid"]
+            libs: ["shell32", "user32", "gdi32", "d3d11", "dxgi", "dxguid"]
         }
     }
 }
