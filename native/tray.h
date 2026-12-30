@@ -19,11 +19,32 @@ int32_t snapfang_output_at(int32_t x, int32_t y);
 
 #define TRAY_ICON_SIZE 32
 
-// One pixel of the icon as 0xAARRGGBB: a red dot while recording, and otherwise the corners of a frame.
-// macOS has symbols of its own for both.
+// Whether the logo covers a point. The numbers are those of icon.svg, which is 512 wide.
+static inline bool logo_covers(float x, float y) {
+    if (x > 256) x = 512 - x;
+    // The outside of each corner is round.
+    float dx = x < 140 ? x - 140 : 0, dy = y < 140 ? y - 140 : y > 372 ? y - 372 : 0;
+    if (dx * dx + dy * dy > 60 * 60) return false;
+    if (y < 128 || y > 384) {
+        dx = x - 200, dy = y - (y < 128 ? 104 : 408);
+        return x <= 200 || dx * dx + dy * dy <= 24 * 24;
+    }
+    if (y <= 288) {
+        float left = y > 140 ? (y - 140) / 148 : 0, right = y > 144 ? (y - 144) / 144 : 0;
+        return x >= 80 + 44 * left * left && x <= 172 - 48 * right * right;
+    }
+    dx = x - 104, dy = y - 336;
+    return x <= 128 && (y >= 336 || dx * dx + dy * dy <= 24 * 24);
+}
+
+// One pixel of the icon as 0xAARRGGBB with smooth edges: a red dot while recording, and otherwise the logo in orange.
+// macOS uses only how opaque it is, and has a symbol of its own for recording.
 static inline uint32_t tray_pixel(int x, int y, int32_t is_recording) {
-    int dx = x < 16 ? 15 - x : x - 16, dy = y < 16 ? 15 - y : y - 16;
-    if (is_recording) return dx * dx + dy * dy <= 144 ? 0xffff3b30u : 0u;
-    int is_edge = (dx >= 10 && dx <= 13 && dy <= 13) || (dy >= 10 && dy <= 13 && dx <= 13);
-    return is_edge && dx >= 5 && dy >= 5 ? 0xff0a84ffu : 0u;
+    int covered = 0;
+    for (int i = 0; i < 16; i++) {
+        float dx = (float)x + (float)(i % 4) / 4 + 0.125f - 16, dy = (float)y + (float)(i / 4) / 4 + 0.125f - 16;
+        // The logo is 352 wide and leaves one pixel free on each side.
+        covered += is_recording ? dx * dx + dy * dy <= 144 : logo_covers(256 + dx * 352 / 30, 256 + dy * 352 / 30);
+    }
+    return (uint32_t)(covered * 255 / 16) << 24 | (is_recording ? 0xff3b30u : 0xf06424u);
 }

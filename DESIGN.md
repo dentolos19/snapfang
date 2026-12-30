@@ -12,13 +12,21 @@ A camera viewfinder in a dark room. The screenshot is the only bright thing in t
 
 macOS draws its window buttons over the bar, so the bar is 52 points high and its content starts to the right of them there.
 
+## Logo
+
+The corners of a viewfinder, with the top two drawn as fangs. The fangs are white, the bottom corners are orange, and the background is the color of the bars.
+
+- [`icon.svg`](icon.svg) is the source. Everything below is made from it, so change them together.
+- [`macos/icon.icns`](macos/icon.icns) holds the logo at 824 of 1024 pixels, the size macOS expects. [`windows/icon.ico`](windows/icon.ico) and [`banner.png`](banner.png) use it as it is.
+- `logo_covers` in [`native/tray.h`](native/tray.h) repeats its shape for the tray.
+
 ## Region Picker
 
 A frozen picture of the display covers the whole display. Dragging lights up the selection between corner brackets and darkens the rest. The brackets are orange for a screenshot and red for a recording. Escape cancels. A click without a drag does nothing.
 
 ## Tray
 
-- The icon is the corners of a frame, and a red dot while recording. macOS also shows the elapsed time beside it, and the other systems show it on hover.
+- The icon is the logo in one color, and a red dot while recording. It takes the color of the menu bar on macOS, and is orange on the other systems. macOS also shows the elapsed time beside it, and the other systems show it on hover.
 - The menu lists the four actions, Show Snapfang, and Quit Snapfang. While recording it holds only Stop Recording and Quit Snapfang.
 
 ## Recording Controls

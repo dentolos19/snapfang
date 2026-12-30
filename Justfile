@@ -21,8 +21,9 @@ build:
 # Installs the macOS app and the `snapfang` command for the current user.
 [macos]
 install-app: build
-    mkdir -p /Applications/Snapfang.app/Contents/MacOS ~/.local/bin
+    mkdir -p /Applications/Snapfang.app/Contents/MacOS /Applications/Snapfang.app/Contents/Resources ~/.local/bin
     cp macos/Info.plist /Applications/Snapfang.app/Contents/
+    cp macos/icon.icns /Applications/Snapfang.app/Contents/Resources/
     install snapfang /Applications/Snapfang.app/Contents/MacOS/snapfang
     codesign --force --sign - /Applications/Snapfang.app
     ln -sf /Applications/Snapfang.app/Contents/MacOS/snapfang ~/.local/bin/snapfang

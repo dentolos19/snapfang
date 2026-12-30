@@ -1,4 +1,6 @@
-# Snapfang
+<img alt="Snapfang" src="banner.png">
+
+---
 
 Snapfang takes screenshots, marks them up, and records the screen on macOS, Windows, and Linux. It looks and works the same on each of them, and its keys work from any app.
 

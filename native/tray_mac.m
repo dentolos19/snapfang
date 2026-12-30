@@ -48,6 +48,30 @@ int32_t snapfang_tray_is_shown(void) {
     return item != nil;
 }
 
+static NSImage *logo(void) {
+    NSBitmapImageRep *pixels = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                                                       pixelsWide:TRAY_ICON_SIZE
+                                                                       pixelsHigh:TRAY_ICON_SIZE
+                                                                    bitsPerSample:8
+                                                                  samplesPerPixel:4
+                                                                         hasAlpha:YES
+                                                                         isPlanar:NO
+                                                                   colorSpaceName:NSDeviceRGBColorSpace
+                                                                      bytesPerRow:TRAY_ICON_SIZE * 4
+                                                                     bitsPerPixel:32];
+    for (int i = 0; i < TRAY_ICON_SIZE * TRAY_ICON_SIZE; i++) {
+        uint8_t *pixel = pixels.bitmapData + i * 4;
+        pixel[0] = pixel[1] = pixel[2] = 0;
+        pixel[3] = (uint8_t)(tray_pixel(i % TRAY_ICON_SIZE, i / TRAY_ICON_SIZE, 0) >> 24);
+    }
+    // Two pixels for each point, as on a Retina display.
+    NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(TRAY_ICON_SIZE / 2, TRAY_ICON_SIZE / 2)];
+    [image addRepresentation:pixels];
+    image.template = YES;
+    image.accessibilityDescription = @"Snapfang";
+    return image;
+}
+
 static NSString *text(const uint8_t *bytes, size_t len) {
     return [[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding] ?: @"";
 }
@@ -59,12 +83,14 @@ void snapfang_tray_set(const uint8_t *menu, size_t menu_len, const uint8_t *titl
         // Only the title changes from second to second, and a new menu would close the one that is open.
         if ([lines isEqualToString:shown_menu]) return;
         shown_menu = lines;
-        NSImage *image = [NSImage imageWithSystemSymbolName:is_recording ? @"record.circle.fill" : @"viewfinder"
-                                   accessibilityDescription:is_recording ? @"Snapfang is recording" : @"Snapfang"];
+        NSImage *image;
         if (is_recording) {
             // A template image takes the color of the menu bar, and a recording has to stand out.
-            image = [image imageWithSymbolConfiguration:
+            image = [[NSImage imageWithSystemSymbolName:@"record.circle.fill"
+                               accessibilityDescription:@"Snapfang is recording"] imageWithSymbolConfiguration:
                 [NSImageSymbolConfiguration configurationWithPaletteColors:@[NSColor.whiteColor, NSColor.systemRedColor]]];
+        } else {
+            image = logo();
         }
         item.button.image = image;
         NSMenu *next = [NSMenu new];
