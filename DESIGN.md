@@ -4,10 +4,10 @@ A camera viewfinder in a dark room. The screenshot is the only bright thing in t
 
 ## Layout
 
-- **Bar**: The four captures on the left, the size of the screenshot or the last message in the middle, and Delete, Undo, Copy, Save, and Settings on the right. In narrow windows the captures show only their icons.
+- **Bar**: The five captures on the left, the size of the screenshot or the last message in the middle, and Delete, Undo, Copy, Save, and Settings on the right. In narrow windows the captures show only their icons.
 - **Stage**: The screenshot on a dotted background, scaled down to fit and never up.
 - **Settings**: A panel that takes the place of the screenshot, with a switch for each choice and the keys of each action. Settings, Done, or Escape closes it, and so does opening a screenshot.
-- **Launcher**: Fills the stage when there is no screenshot, with one cell for each action, what it does, and its key.
+- **Launcher**: Fills the stage when there is no screenshot, with one cell for each action, what it does, and its key. Three are in the first row and two wider ones in the second.
 - **Filmstrip**: The last eight screenshots and recordings on the left, newest first. Recordings have a play sign. It appears with the second one, and a click opens one again.
 - **Dock**: Annotation tools and colors, floating below the screenshot. The first letter of a tool picks it, and in narrow windows the tools show only their icons. For a recording it holds Play or Pause, the two handles of the trim with a white dot where the video is, and Trim.
 
@@ -23,28 +23,33 @@ The corners of a viewfinder, with the top two drawn as fangs. The fangs are whit
 
 ## Region Picker
 
-A frozen picture of the display covers the whole display. Dragging lights up the selection between corner brackets and darkens the rest. The brackets are orange for a screenshot and red for a recording. Escape cancels. A click without a drag does nothing.
+A frozen picture of the display covers the whole display. Dragging lights up the selection between corner brackets and darkens the rest. The brackets are orange for a screenshot or a page and red for a recording. Escape cancels. A click without a drag does nothing.
 
 ## Tray
 
 - The icon is the logo in one color, and a red dot while recording. It takes the color of the menu bar on macOS, and is orange on the other systems. macOS also shows the elapsed time beside it, and the other systems show it on hover.
-- The menu lists the four actions, Show Snapfang, and Quit Snapfang. While recording it holds only Stop Recording and Quit Snapfang.
+- The menu lists the five actions, Show Snapfang, and Quit Snapfang. While recording it holds only Stop Recording and Quit Snapfang, and while a page is scrolled only Finish Scroll, Cancel Scroll, and Quit Snapfang.
 
 ## Recording Controls
 
 A small capsule with a red dot, the elapsed time, and Stop. It sits at the bottom middle of the display, or at the top middle when the bottom would be recorded and the system cannot hide it. It never takes the keyboard from the app in front.
 
+## Scroll Controls
+
+The same capsule, wider, with the height of the page so far, Auto, Cancel, and Done. Auto is only there where Snapfang can scroll by itself, and is lit while it does. The capsule stays beside the area: at the bottom or top, in the middle, on the right, or on the left. When the area leaves no room, it sits over the bottom middle where the system can hide it, and otherwise the tray and the key end the page. When a frame does not continue the page, it says to scroll back a little.
+
 ## Notification
 
-A small card in the bottom right corner with the capture, what happened to it, and what a click does. It shows for five seconds after a capture and never takes the keyboard from the app in front. The next capture closes it first.
+A small card in the bottom right corner with the capture, what happened to it, and what a click does. It also says when a page stopped early. It shows for five seconds after a capture and never takes the keyboard from the app in front. The next capture closes it first.
 
 ## Behavior
 
-- The window hides before a capture and stays in the tray afterwards. A click on the notification opens it. The settings can turn the notification off, or keep the window on screen while a region is selected. The window returns by itself when something went wrong.
+- The window hides before a capture and stays in the tray afterwards. A click on the notification opens it. The settings can turn the notification off, or keep the window on screen while a region is selected, but never while a page is, which has to be free. The window returns by itself when something went wrong.
 - When the system starts Snapfang, only the tray icon shows. Without a tray, the window opens.
 - A right click opens a menu on a screenshot, a recording, a mark, and each capture. It selects what was clicked and offers only what works there.
 - New keys are pressed, not typed. They need Ctrl, Alt, or Cmd, or a function key, and two actions cannot share them. Keys taken over from the system show a lock and cannot be changed.
 - While recording, Record becomes a red Stop button with the elapsed time, and the other buttons are off.
+- A page starts with what was selected, and ends with Done, the key, the end of the page when Auto is on, or the largest height. Escape cancels it from any app, and only during that time.
 - Select takes the mark under the pointer, puts corner brackets around it, and moves it with a drag. A color recolors it, and Delete removes it.
 - The picture of a recording follows the handle that moved last. The arrow keys move that handle by a tenth of a second.
 - A recording plays where its picture is, from one handle to the other. Whatever the user does pauses it, and Play goes on from there. Moving a handle starts over.

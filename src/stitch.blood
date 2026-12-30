@@ -1,0 +1,178 @@
+// Adapted from SpatterShot's `core/stitch.blood`, under the MIT License.
+// Copyright (c) 2026 Ahmet Faruk Hacıbalgil
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+// documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+// persons to whom the Software is furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+// Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+// WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+// COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+// OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+/// Joins screenshots of a page that scrolls down into one tall screenshot.
+namespace snapfang
+
+/// The tallest result. Many graphics cards cannot show a taller picture.
+pub const MAX_STITCH_HEIGHT: u64 = 16384
+
+/// How many pixels of each row are compared.
+priv const SAMPLES: u64 = 256
+/// The right edge is not compared, because a scrollbar moves there.
+priv const SCROLLBAR: u64 = 48
+
+/// What a frame did to the result.
+@derive(Copy, Eq, Show)
+pub enum StitchStep {
+    /// The page scrolled down by `delta` rows, and the result is now `total_height` rows.
+    Added { delta: u32, total_height: u32 }
+    /// The page did not scroll. After a few of these in a row, it is at its end.
+    Duplicate
+    /// The frame does not continue the last one that was added. A later frame still can.
+    Mismatch
+    /// The frame would make the result too large, so it was left out.
+    TooTall
+}
+
+/// A tall screenshot that grows with every frame of a scrolling page.
+/// The last frame is always at the end of it, with its sticky footer.
+pub struct Stitcher {
+    priv image: image.Image
+    priv frame_height: u64
+    priv last: Rows
+}
+
+/// What is compared of a frame.
+priv struct Rows {
+    /// How many samples each row has. Rows are the same when their samples differ by less than one level on average.
+    width: u64
+    samples: Vec<u8>
+    /// The sum of each row's samples. Two rows never differ by less than their sums do.
+    sums: Vec<u32>
+    /// What a match is worth: 2 for a row that differs from the one above it, else 1. A plain area proves nothing.
+    weights: Vec<u32>
+}
+
+priv fn Rows.new(img: image.Image) -> Rows {
+    let (w, h) = (img.w.to_u64(), img.h.to_u64())
+    let used = w - std.num.min(w / 8, SCROLLBAR)
+    let width = std.num.min(used, SAMPLES)
+    let columns = [i * used / width * 4 for i in 0..width]
+    let rows = Rows { width, samples: Vec.with_capacity(width * h), sums: Vec.with_capacity(h), weights: Vec.with_capacity(h) }
+    let source = img.pixels.view_of()
+    for y in 0..h {
+        let row = source[y * w * 4..(y + 1) * w * 4]
+        let sum: u32 = 0
+        for x in columns {
+            let light = (row[x].to_u32() + row[x + 1].to_u32() * 2 + row[x + 2].to_u32()) / 4
+            rows.samples.push(light.to_u8())
+            sum += light
+        }
+        rows.sums.push(sum)
+        rows.weights.push(if y > 0 && !rows.is_same(y, rows, y - 1) { 2 } else { 1 })
+    }
+    rows
+}
+
+/// Whether row `y` looks like row `other_y` of `other`.
+priv fn Rows.is_same(rows: Rows, y: u64, other: Rows, other_y: u64) -> bool {
+    let width = rows.width
+    if difference(rows.sums[y], other.sums[other_y]).to_u64() > width { return false }
+    let a = rows.samples.view_of()[y * width..(y + 1) * width]
+    let b = other.samples.view_of()[other_y * width..(other_y + 1) * width]
+    let total: u32 = 0
+    for i in 0..width { total += difference(a[i].to_u32(), b[i].to_u32()) }
+    total.to_u64() <= width
+}
+
+@inline
+priv fn difference(a: u32, b: u32) -> u32 { if a > b { a - b } else { b - a } }
+
+/// How well `now` shows `last` scrolled by `delta`, between the sticky `header` and the `end` of the scrolling part:
+/// one point for each row that matches and differs from the one above it, less one for each row that does not match.
+priv fn score(last: Rows, now: Rows, header: u64, end: u64, delta: u64) -> i64 {
+    let points: u64 = 0
+    for y in header..end - delta {
+        if now.is_same(y, last, y + delta) { points += now.weights[y].to_u64() }
+    }
+    points.to_i64() - (end - delta - header).to_i64()
+}
+
+/// The most that `score` can be, from only the sums of the rows.
+priv fn score_limit(last: Rows, now: Rows, header: u64, end: u64, delta: u64) -> i64 {
+    let rows = end - delta - header
+    let a = last.sums.view_of()[header + delta..end]
+    let b = now.sums.view_of()[header..end - delta]
+    let weights = now.weights.view_of()[header..end - delta]
+    let tolerance = now.width.to_u32()
+    let points: u32 = 0
+    for i in 0..rows { points += if difference(a[i], b[i]) <= tolerance { weights[i] } else { 0 } }
+    points.to_i64() - rows.to_i64()
+}
+
+/// How far the part between the sticky `header` and `end` scrolled, or none when no distance is clearly the best.
+priv fn find_delta(last: Rows, now: Rows, header: u64, end: u64) -> Option<u64> {
+    // Fewer points than this can be chance.
+    let least = std.num.max(now.sums.len() / 64, 8).to_i64()
+    let distances: Vec<(i64, u64)> = []
+    for delta in 1..end - header {
+        let limit = score_limit(last, now, header, end, delta)
+        if limit >= least { distances.push((limit, delta)) }
+    }
+    distances.sort_by({ (a: (i64, u64), b: (i64, u64)) -> std.Ordering => b.0.cmp(a.0) })
+    let (best, second, found): (i64, i64, u64) = (least - 1, 0, 0)
+    for (limit, delta) in distances {
+        // Nothing after this can be the best, or come close to it. A second distance that is close is a repeating pattern.
+        if limit <= best && (limit * 4 <= best * 3 || second * 4 > best * 3) { break }
+        let points = score(last, now, header, end, delta)
+        if points > best {
+            if found > 0 { second = best }
+            best = points
+            found = delta
+        } else if points > second { second = points }
+    }
+    if found == 0 || second * 4 > best * 3 { .None } else { .Some(found) }
+}
+
+/// Starts with the first frame, at the top of the page.
+pub fn Stitcher.new(first: image.Image) -> Stitcher {
+    Stitcher { frame_height: first.h.to_u64(), last: Rows.new(first), image: first.clone() }
+}
+
+/// Adds what `frame` shows below the last frame. Only `Added` changes the result.
+pub fn Stitcher.append(mut st: Stitcher, frame: image.Image) -> StitchStep {
+    let height = st.frame_height
+    let row = frame.w.to_u64() * 4
+    if frame.w != st.image.w || frame.h.to_u64() != height || frame.pixels.len() != row * height { return .Mismatch }
+    let now = Rows.new(frame)
+    // Rows that stay where they are belong to a sticky header or footer, or are the same before and after.
+    let header: u64 = 0
+    while header < height && now.is_same(header, st.last, header) { header += 1 }
+    if header == height { return .Duplicate }
+    let end = height
+    while now.is_same(end - 1, st.last, end - 1) { end -= 1 }
+
+    let .Some(delta) = find_delta(st.last, now, header, end) else {
+        // Something small that moves, such as a text cursor, does not make it another page.
+        let (same, moved): (u64, u64) = (0, 0)
+        for y in 0..height {
+            if !now.is_same(y, st.last, y) { moved += 1 } else if now.weights[y] == 2 { same += 1 }
+        }
+        return if moved * 4 <= same { .Duplicate } else { .Mismatch }
+    }
+    let total = st.image.h.to_u64() + delta
+    if total > MAX_STITCH_HEIGHT || total * frame.w.to_u64() > image.MAX_RASTER_PIXELS { return .TooTall }
+    // The new footer replaces the last one, below the rows that scrolled into view.
+    st.image.pixels.truncate((total - delta - (height - end)) * row)
+    st.image.pixels.push_bytes(frame.pixels.view_of()[(end - delta) * row..])
+    st.image.h = total.to_u32()
+    st.last = move now
+    .Added { delta: delta.to_u32(), total_height: st.image.h }
+}
+
+/// The whole result: the sticky header once, everything that scrolled by, and the sticky footer once.
+pub fn Stitcher.finish(move st: Stitcher) -> image.Image { st.image }

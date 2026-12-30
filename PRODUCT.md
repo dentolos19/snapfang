@@ -10,10 +10,11 @@ People who explain things with pictures and short videos, and who switch between
 
 ## Core Features
 
-- **Four Actions**: Region, Screen, Record, and Record Region. Each has a button, a line in the tray menu, a key that works from any app, and a command.
-- **Always in Reach**: The app stays in the tray when its window closes. A recording stops from the tray, the floating controls, the key, or the command.
+- **Five Actions**: Region, Screen, Record, Record Region, and Scroll. Each has a button, a line in the tray menu, a key that works from any app, and a command.
+- **Always in Reach**: The app stays in the tray when its window closes. A recording or a scrolled page ends from the tray, the floating controls, the key, or the command.
 - **Out of the Way**: A screenshot is copied right away. A small pop-up leads to the editor for a few seconds, and nothing else opens.
 - **Full Quality**: Screenshots keep every pixel of the display. Videos keep its resolution, at up to 60 frames per second.
+- **Scrolling Screenshots**: A page that is taller than the display becomes one screenshot while the user scrolls it, with no extra permission. Snapfang can also scroll it by itself until it ends.
 - **Annotation**: Arrow, box, pen, text, redact, and crop in six colors. A mark can be selected again to move, recolor, or delete it.
 - **Playback**: A recording plays in the window, between the two ends of its trim.
 - **Trimming**: The start and end of a recording can be cut off. The original stays.
@@ -27,6 +28,8 @@ People who explain things with pictures and short videos, and who switch between
 - Captures and recordings show the display the pointer is on. On Windows, recordings use Desktop Duplication on any graphics card, falling back to GDI in virtual machines or remote sessions where frames can be missed.
 - With several displays, Linux captures and recordings contain all of them.
 - Linux cannot hide a window from recorders. The controls appear there only when they fit outside the recorded region, and otherwise the tray stops the recording.
+- A scrolled page goes straight down and is at most 16,384 pixels high. Pages with videos or other moving parts may not join.
+- Snapfang scrolls by itself on Windows, on macOS with the Accessibility permission, and on Linux with X11 and `xdotool`. Elsewhere only the user scrolls.
 - On Linux with X11, the keys work like on macOS and Windows. With Wayland, they are set in the system settings, because apps cannot ask for them there.
 
 ### Out of Scope

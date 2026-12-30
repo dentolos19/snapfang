@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <ApplicationServices/ApplicationServices.h>
 #import <AVFoundation/AVFoundation.h>
 #import <QuartzCore/QuartzCore.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
@@ -409,4 +410,18 @@ int32_t snapfang_has_x11_keys(void) { return 0; }
 uint32_t snapfang_bind_x11_keys(const uint8_t *keys, size_t keys_len) {
     (void)keys, (void)keys_len;
     return 0;
+}
+
+int32_t snapfang_can_scroll(void) { return AXIsProcessTrusted(); }
+
+int32_t snapfang_scroll_down(int32_t x, int32_t y, int32_t notches) {
+    // Without the permission macOS drops the event and says nothing.
+    if (!AXIsProcessTrusted()) return 0;
+    CGEventRef event = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, -notches * 100);
+    if (!event) return 0;
+    // The event goes to what is there, and the pointer stays.
+    CGEventSetLocation(event, CGPointMake(x, y));
+    CGEventPost(kCGHIDEventTap, event);
+    CFRelease(event);
+    return 1;
 }

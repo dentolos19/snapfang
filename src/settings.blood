@@ -33,11 +33,13 @@ const OTHER_MODIFIERS: [(u32, str); 4] = [(1u32, "Ctrl"), (4u32, "Alt"), (2u32, 
 /// Whether keys can work from any app. Only X11 lets apps on Linux ask for them, and Wayland leaves that to the user.
 fn has_global_keys(os: std.os.Os, has_x11: bool) -> bool { !(os is .Linux) || has_x11 }
 
-/// Ctrl + Shift + 1, 2, 3, and 4 as each system numbers its keys.
+/// The keys 1 to 5 of a Mac, which are numbered by their place. 22 is 6.
+const MAC_DIGITS: [u32; 5] = [18, 19, 20, 21, 23]
+
+/// Ctrl + Shift + 1, 2, 3, 4, and 5 as each system numbers its keys.
 fn default_keys(os: std.os.Os) -> Vec<Shortcut> {
-    let first: u32 = if os is .MacOs { 18 } else { 0x31 }
     let mods: u32 = if os is .MacOs { 10 } else { 3 }
-    [Shortcut { code: first + i.to_u32(), name: "${i + 1}", mods } for i in 0..MODES.len()]
+    [Shortcut { code: if os is .MacOs { MAC_DIGITS[i] } else { 0x31u32 + i.to_u32() }, name: "${i + 1}", mods } for i in 0..MODES.len()]
 }
 
 /// The screenshot keys of the system itself, and what Snapfang does instead. The first ones for a mode are shown.
@@ -120,7 +122,10 @@ fn load_settings() -> Settings needs { std.sys.Env, std.sys.Fs } {
     let found = try { std.json.decode<Settings>(std.sys.Fs.read_text(std.path.join(settings_folder()?, SETTINGS_FILE))?)? } catch {
         Failed { .. } | std.sys.IoError { .. } | std.Malformed | std.json.Bad { .. } => Settings {}
     }
-    if !are_keys_usable(std.os.target(), found.keys) { found.keys = default_keys(std.os.target()) }
+    let defaults = default_keys(std.os.target())
+    // Older versions had fewer modes.
+    while found.keys.len() < defaults.len() { found.keys.push(defaults[found.keys.len()].clone()) }
+    if !are_keys_usable(std.os.target(), found.keys) { found.keys = move defaults }
     move found
 }
 
@@ -158,10 +163,10 @@ fn State.hear(mut s: State, os: std.os.Os, request: Request) {
     }
 }
 
-fn taken_by(i: u64) -> str { "${ACTIONS[i].0} already uses these keys." }
+fn taken_by(i: u64) -> str { "${MODES[i].action_name()} already uses these keys." }
 
 const PANEL_WIDTH: f32 = 540.0
-/// All ten rows fit below the bar of the smallest window.
+/// All eleven rows fit below the bar of the smallest window.
 const PANEL_ROW: f32 = 34.0
 
 fn settings_panel(s: State, mut v: ui.View<Msg>) {
@@ -211,7 +216,7 @@ fn toggle(mut v: ui.View<Msg>, label: str, is_on: bool, move msg: Msg) {
 }
 
 fn keys_row(s: State, mut v: ui.View<Msg>, i: u64) {
-    let (mode, name) = (MODES[i], ACTIONS[i].0)
+    let (mode, name) = (MODES[i], MODES[i].action_name())
     let is_learning = s.learning is .Some(at) && at == i
     let is_locked = s.settings.locked_keys(std.os.target(), mode) is .Some(_)
     v.row_ix(i, ui.Box { h: .Fixed { pt: PANEL_ROW }, gap: 10.0, align: .Center }) { mut v =>

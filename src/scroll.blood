@@ -1,0 +1,142 @@
+/// Takes a page that is taller than the display: joins what shows in one area while the user or Snapfang scrolls it.
+/// Looking again after each turn of the wheel, and ending after a few frames without news, follow SpatterShot's
+/// `app/scroll_session.blood`, https://github.com/ahmethacibalgil/spattershot, MIT License,
+/// Copyright (c) 2026 Ahmet Faruk Hacıbalgil.
+namespace snapfang
+
+const SCROLL_WIDTH: f32 = 400.0
+
+/// How often the page is looked at, and how long it gets to move after Snapfang scrolled it.
+const LOOK_MS: u64 = 180
+const SETTLE_MS: u64 = 260
+
+/// After this many frames of the same kind, the page is at its end, or lost.
+const SURE: u32 = 3
+
+/// About how far one notch of a wheel scrolls, in points.
+const NOTCH: f32 = 100.0
+
+const TOO_TALL: str = "The page goes on, but the screenshot is as tall as it can be."
+
+/// How far a page is that is being scrolled.
+@derive(Copy, Eq)
+pub struct Scroll {
+    /// How tall the screenshot is so far, in pixels.
+    height: u32
+    /// Whether Snapfang can scroll the page here, and whether it does.
+    can_auto: bool = false
+    is_auto: bool = false
+    /// Whether the last frame did not continue the page, and how many in a row did the same.
+    is_lost: bool = false
+    streak: u32 = 0
+}
+
+@derive(Copy, Eq, Show)
+enum ScrollEnd { Going, Bottom, Full }
+
+/// Takes in what the last frame did to the screenshot.
+fn Scroll.follow(mut scroll: Scroll, step: StitchStep) -> ScrollEnd {
+    let is_lost = step is .Mismatch
+    if is_lost != scroll.is_lost { scroll.streak = 0 }
+    scroll.is_lost = is_lost
+    scroll.streak += 1
+    match step {
+        .Added { total_height, .. } => { scroll.height = total_height; scroll.streak = 0 }
+        .Duplicate => if scroll.is_auto && scroll.streak >= SURE { return .Bottom }
+        // Only the user can find the way back.
+        .Mismatch => if scroll.streak >= SURE { scroll.is_auto = false }
+        .TooTall => return .Full
+    }
+    .Going
+}
+
+fn Scroll.label(scroll: Scroll) -> str {
+    // A page that moves while it is captured can be lost for one frame.
+    if scroll.is_lost && scroll.streak > 1 { return "Scroll back a little" }
+    "${if scroll.is_auto { "Auto" } else { "Scroll" }} · ${scroll.height} px"
+}
+
+/// Joins frames to `first` until the user is done or the page ends. Returns none when they cancel or quit.
+/// `turn` runs the windows once and returns whether the app goes on. `look` takes a frame, or says in `notice` why it
+/// cannot. `push` scrolls the page and returns whether that worked.
+fn scroll_page(
+    mut s: State, first: image.Image, turn: |mut State| -> bool, look: |mut State| -> Option<image.Image>, push: || -> bool,
+) -> Option<image.Image> needs { std.sys.Clock } {
+    let stitcher = Stitcher.new(first)
+    let timer = std.time.Timer.start()
+    while s.scroll is .Some(_) {
+        if !turn(mut s) { return .None }
+        let asked = s.request
+        s.request = .None
+        match asked {
+            .Some(.Stop) | .Some(.Capture(.Scroll)) => break
+            .Some(.Cancel) | .Some(.Quit) => return .None
+            _ => {}
+        }
+        let .Some(scroll) = s.scroll else { break }
+        if timer.elapsed_ms() < (if scroll.is_auto { SETTLE_MS } else { LOOK_MS }) { continue }
+        timer = std.time.Timer.start()
+        // What there is so far is still worth keeping.
+        let .Some(frame) = look(mut s) else { break }
+        let end = scroll.follow(stitcher.append(frame))
+        if end is .Full { s.notice = TOO_TALL }
+        if !(end is .Going) { break }
+        if scroll.is_auto && !scroll.is_lost && !push() { scroll.is_auto = false }
+        s.scroll = .Some(scroll)
+    }
+    .Some(stitcher.finish())
+}
+
+/// Whether Snapfang can scroll other apps: with the Accessibility permission on macOS, with `xdotool` on X11, and always
+/// on Windows. Wayland lets no app do that.
+fn can_auto_scroll() -> bool needs { TraySys, std.sys.Env, std.sys.Fs } {
+    if !(std.os.target() is .Linux) { return TraySys.can_scroll() != 0 }
+    !is_wayland() && std.sys.which("xdotool", .BinaryOnly) is .Some(_)
+}
+
+/// How many notches move `area` by at most half of its height, so that the next frame still shows part of the last.
+fn notches_for(area: ui.Rect) -> i32 { (area.h / 2.0 / NOTCH).floor().max(1.0).min(5.0).to_i32() }
+
+/// The command that scrolls what is at a place of an X11 desktop. The pointer goes back, so that it can still reach the controls.
+fn scroll_command(x: i32, y: i32, notches: i32) -> Vec<str> {
+    ["xdotool", "mousemove", "$x", "$y", "click", "--repeat", "$notches", "--delay", "20", "5", "mousemove", "restore"]
+}
+
+/// Scrolls the page under the middle of `area`, which is as `record_area` gives it. Returns whether that worked.
+fn scroll_down(area: ui.Rect, notches: i32) -> bool needs { TraySys, std.sys.Process } {
+    let (x, y) = ((area.x + area.w / 2.0).to_i32(), (area.y + area.h / 2.0).to_i32())
+    if !(std.os.target() is .Linux) { return TraySys.scroll_down(x, y, notches) != 0 }
+    try {
+        std.sys.Process.run_status(std.sys.argv_command(scroll_command(x, y, notches)))?.status is .Code { code: 0 }
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Opens the controls beside `part`. Where that has no room, they cover it if the system can keep them out of the
+/// picture, and otherwise nothing opens.
+fn open_scroll_controls(display: Option<ui.DisplayMetrics>, part: Selection) -> Vec<ui.Window>
+    needs { std.sys.Env, ui.WaylandHost, ui.WindowHost }
+{
+    let .Some(at) = display else { return [] }
+    let desk = desk_of(at)
+    let beside = free_spot(desk, SCROLL_WIDTH, [0.5, 1.0, 0.0], .Some(part_on(at, part)))
+    if beside is .Some(spot) { return open_capsule(at, SCROLL_WIDTH, spot, true) }
+    if std.os.target() is .Linux { return [] }
+    let .Some(spot) = free_spot(desk, SCROLL_WIDTH, [0.5], .None) else { return [] }
+    open_capsule(at, SCROLL_WIDTH, spot, false)
+}
+
+fn draw_scroll_controls(s: State, mut v: ui.View<Msg>) {
+    let .Some(scroll) = s.scroll else { return }
+    v.key(.Escape, ui.Mods {}, .Ask(.Cancel))
+    capsule(mut v) { mut v =>
+        draw_icon(mut v, .Scroll, 18.0, SHUTTER)
+        v.text("height", scroll.label(), v.style(text_style(15.0, ui.FACE_SEMIBOLD, INK)))
+        v.space()
+        if scroll.can_auto {
+            push_button(mut v, "auto", ButtonSpec { label: "Auto", look: if scroll.is_auto { .Picked } else { .Raised }, radius: 16.0 }, .FlipAuto)
+            v.describe(if scroll.is_auto { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        }
+        push_button(mut v, "cancel", ButtonSpec { label: "Cancel", look: .Raised, radius: 16.0 }, .Ask(.Cancel))
+        push_button(mut v, "done", ButtonSpec { label: "Done", look: .Primary, radius: 16.0 }, .Ask(.Stop))
+    }
+}

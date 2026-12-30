@@ -21,6 +21,7 @@ optdepends=(
     "wf-recorder: record the screen on Wayland"
     "wl-clipboard: copy screenshots on Wayland"
     "xclip: copy screenshots on X11"
+    "xdotool: scroll pages by itself on X11"
 )
 
 package() {

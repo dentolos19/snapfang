@@ -14,7 +14,7 @@ Priority: optional
 Homepage: https://github.com/dentolos19/snapfang
 Depends: libc6 (>= 2.38), libdbus-1-3, libfontconfig1, libfreetype6, libgcc-s1, libharfbuzz0b, libvulkan1, libwayland-client0, libxcb-randr0, libxcb1, libxkbcommon0
 Recommends: ffmpeg, gnome-screenshot | grim | maim | kde-spectacle, libglib2.0-bin, mesa-vulkan-drivers, wl-clipboard, xclip
-Suggests: gpu-screen-recorder, wf-recorder
+Suggests: gpu-screen-recorder, wf-recorder, xdotool
 Description: Take screenshots, mark them up, and record the screen
  Snapfang stays in the tray, copies every screenshot right away, and saves
  everything to one folder.

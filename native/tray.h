@@ -40,6 +40,11 @@ int32_t snapfang_has_x11_keys(void);
 // poll, the KeySym, and the modifiers, which are the same as above. Returns a bit for each line, from the lowest up,
 // that is set unless another app has the key.
 uint32_t snapfang_bind_x11_keys(const uint8_t *keys, size_t keys_len);
+// Whether Snapfang may scroll other apps. macOS needs the Accessibility permission for that. Linux uses a tool.
+int32_t snapfang_can_scroll(void);
+// Scrolls down what is at a place of the desktop, and leaves the pointer where it is. macOS counts in points from the top
+// left of the main display, and Windows in pixels. A notch is about 100 points. Returns 0 when that is not possible.
+int32_t snapfang_scroll_down(int32_t x, int32_t y, int32_t notches);
 // Starts to record an area of the desktop of Windows, in pixels, to an MP4. An empty area is the display of the pointer.
 // Other systems use a tool.
 void snapfang_record_start(const uint8_t *path, size_t path_len, int32_t x, int32_t y, int32_t w, int32_t h);

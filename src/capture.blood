@@ -2,13 +2,13 @@
 namespace snapfang
 
 @derive(Eq, Show, Copy)
-pub enum Mode { Region, Screen, Record, RecordRegion }
+pub enum Mode { Region, Screen, Record, RecordRegion, Scroll }
 
-/// Every mode, in the order of its button and its hotkey.
-pub const MODES: [Mode; 4] = [.Region, .Screen, .Record, .RecordRegion]
+/// Every mode, in the order of its button and its hotkey. New ones go last, because saved keys follow this order.
+pub const MODES: [Mode; 5] = [.Region, .Screen, .Record, .RecordRegion, .Scroll]
 
 pub fn Mode.name(m: Mode) -> str {
-    match m { .Region => "Region", .Screen => "Screen", .Record => "Record", .RecordRegion => "Record Region" }
+    match m { .Region => "Region", .Screen => "Screen", .Record => "Record", .RecordRegion => "Record Region", .Scroll => "Scroll" }
 }
 
 /// The mode as the command line spells it.
@@ -43,6 +43,8 @@ pub fn capture_command(os: std.os.Os, tool: str, area: ui.Rect, dir: str) -> Vec
         .Linux | .Wasm => match tool {
             "spectacle" => ["spectacle", "-b", "-n", "-f", "-o"]
             "gnome-screenshot" => ["gnome-screenshot", "-f"]
+            // Only this one shows the pointer, which would repeat all over a scrolled page.
+            "maim" => ["maim", "-u"]
             _ => [tool.clone()]
         }
     }

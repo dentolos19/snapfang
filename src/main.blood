@@ -1,7 +1,7 @@
 /// Snapfang captures and records the screen, marks up screenshots, and copies or saves the result.
 namespace snapfang
 
-const USAGE: str = "Usage: snapfang [region | screen | record | record-region | tray]\nRun record again to stop recording.\n"
+const USAGE: str = "Usage: snapfang [region | screen | record | record-region | scroll | tray]\nRun record or scroll again to stop.\n"
 
 /// Long enough for the window to leave the screen before it is captured.
 const HIDE_DELAY_MS: i64 = 250
@@ -85,7 +85,7 @@ fn step(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State) -> bool n
     // Nobody sees a hidden window, so it can rest longer. Keys still wake it at once,
     // except those of Windows itself and of X11, which come through the tray.
     let os = std.os.target()
-    let wait_ms: u64 = if s.is_visible || s.recording is .Some(_) {
+    let wait_ms: u64 = if s.is_visible || s.recording is .Some(_) || s.scroll is .Some(_) {
         12
     } else if (os is .Windows && s.settings.has_system_keys) || (os is .Linux && s.has_keys) { 16 } else { 100 }
     step_within(mut window, mut scene, mut s, wait_ms)
@@ -113,22 +113,33 @@ fn step_within(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, wa
 }
 
 /// Captures the display and, unless all of it is wanted, lets the user choose a part.
-/// Returns the part when it is one to record.
-fn capture_shot(mut s: State, mode: Mode, display: Option<ui.DisplayMetrics>, exclude_self: bool) -> Option<Selection>
+/// Returns the part and what it shows when there is more to do with it.
+fn capture_shot(mut s: State, mode: Mode, display: Option<ui.DisplayMetrics>, exclude_self: bool) -> Option<(Selection, image.Image)>
     needs { TraySys, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost }
 {
     try {
         let img = capture(display_area(display)?, exclude_self)?
         if mode is .Screen { s.add_shot(Shot { image: move img }); return .None }
-        let .Some(part) = pick(img, display, mode is .RecordRegion) else { return .None }
-        if mode is .RecordRegion { return .Some(part) }
-        if crop(img, part.pixels) is .Some(cut) { s.add_shot(Shot { image: move cut }) }
+        let .Some(part) = pick(img, display, mode) else { return .None }
+        let .Some(cut) = crop(img, part.pixels) else { return .None }
+        if !(mode is .Region) { return .Some((part, move cut)) }
+        s.add_shot(Shot { image: move cut })
     } catch {
         Failed { message } => s.notice = message,
         std.sys.IoError { path, kind, .. } => s.notice = "The screenshot failed: $kind $path",
         e => s.notice = "The screenshot could not be read: $e",
     }
     .None
+}
+
+/// The display in the units of the desktop: points on macOS and pixels on Windows. Linux leaves it empty.
+fn desktop_area(display: Option<ui.DisplayMetrics>) -> ui.Rect needs { TraySys, std.sys.Process } fails { Failed, std.sys.IoError } {
+    if std.os.target() is .Windows && display is .Some(at) {
+        let frame = at.frame_rect()
+        // The corner is already in pixels, the size is not.
+        return ui.Rect.new(frame.x, frame.y, (frame.w * at.scale).round(), (frame.h * at.scale).round())
+    }
+    display_area(display)?
 }
 
 /// Records `part` or the whole display until the user stops it. Returns whether the app goes on.
@@ -139,13 +150,7 @@ fn record_screen(
 {
     let is_open = true
     s.notice = try {
-        let whole = display_area(display)?
-        if std.os.target() is .Windows && display is .Some(at) {
-            let frame = at.frame_rect()
-            // The corner is already in pixels, the size is not.
-            whole = ui.Rect.new(frame.x, frame.y, (frame.w * at.scale).round(), (frame.h * at.scale).round())
-        }
-        let area = record_area(std.os.target(), is_wayland(), whole, part)
+        let area = record_area(std.os.target(), is_wayland(), desktop_area(display)?, part)
         let controls = open_controls(display, part)
         defer { for i in 0..controls.len() { controls[i].close() } }
         // With nothing else to stop it, a recording needs the Stop button in the window.
@@ -174,6 +179,59 @@ fn record_screen(
     }
     s.recording = .None
     show_in_tray(.None)
+    is_open
+}
+
+/// Takes the page in `part`, which begins with `first`, while it is scrolled. Returns whether the app goes on.
+fn scroll_screen(
+    mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, display: Option<ui.DisplayMetrics>, part: Selection, first: image.Image,
+) -> bool
+    needs { TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WaylandHost, ui.WindowHost }
+{
+    // A key that was pressed over the picker would end this at once.
+    let is_open = step_within(mut window, mut scene, mut s, 0)
+    s.request = .None
+    if !is_open { return false }
+    let whole = try { desktop_area(display)? } catch {
+        Failed { message } => { s.notice = message; return true }
+        std.sys.IoError { path, kind, .. } => { s.notice = "The display could not be found: $kind $path"; return true }
+    }
+    let .Some(area) = record_area(std.os.target(), false, whole, .Some(part)) else { return true }
+    let controls = open_scroll_controls(display, part)
+    defer { for i in 0..controls.len() { controls[i].close() } }
+    if controls.is_empty() && !has_tray() && !s.hotkeys.contains(.Scroll) {
+        s.notice = "The controls have no room beside this area. Choose a smaller one."
+        return true
+    }
+    s.scroll = .Some(Scroll { height: first.h, can_auto: can_auto_scroll() })
+    show_scroll_in_tray()
+    bind_escape(mut window, s, true)
+    // The window that gets the keys has to know Escape, even while it is hidden.
+    scene.invalidate()
+    let panel = ui.Scene.new<Msg>(SCROLL_WIDTH, CONTROLS_HEIGHT)
+    let shown = s.scroll
+    let page = scroll_page(mut s, first, { mut s =>
+        is_open = step(mut window, mut scene, mut s)
+        if !controls.is_empty() {
+            if s.scroll != shown { shown = s.scroll; panel.invalidate() }
+            // The step has already waited.
+            if turn(mut controls[0], 0, mut panel, mut s, draw_scroll_controls, update) is .Closed { s.request = .Some(.Cancel) }
+        }
+        if s.request is .Some(.Quit) { is_open = false }
+        is_open
+    }, { mut s =>
+        try {
+            crop(capture(whole, true)?, part.pixels)
+        } catch {
+            Failed { message } => { s.notice = message; .None }
+            std.sys.IoError { path, kind, .. } => { s.notice = "The screenshot failed: $kind $path"; .None }
+            e => { s.notice = "The screenshot could not be read: $e"; .None }
+        }
+    }, { => scroll_down(area, notches_for(part.points)) })
+    s.scroll = .None
+    bind_escape(mut window, s, false)
+    show_in_tray(.None)
+    if move page is .Some(img) { s.add_shot(Shot { image: move img }) }
     is_open
 }
 
@@ -297,7 +355,7 @@ fn export(mut s: State, is_copy: bool) -> bool
         if is_copy {
             copy_png(png)?
             is_done = true
-            "Copied to the clipboard."
+            COPIED
         } else {
             let path = save_png(png)?
             is_done = true
@@ -335,12 +393,24 @@ fn bind_keys(mut window: ui.Window, mut s: State) needs { TraySys, ui.WindowHost
     for i in 0..MODES.len() { let _ = window.unregister_hotkey(hotkey_id(i)) }
     take_system_keys(s.settings.has_system_keys)
     let os = std.os.target()
-    if os is .Linux { s.hotkeys = bind_x11_keys(s.settings); return }
+    if os is .Linux { s.hotkeys = bind_x11_keys(s.settings, false); return }
     for i in 0..MODES.len() {
         let keys = s.settings.keys_for(os, i)
         // Windows never gives its own to an app that asks this way, so they come through the tray.
         let is_from_tray = os is .Windows && s.settings.locked_keys(os, MODES[i]) is .Some(_)
         if is_from_tray || window.register_hotkey(hotkey_id(i), keys.code, keys.mods_held()) { s.hotkeys.push(MODES[i]) }
+    }
+}
+
+/// Lets Escape cancel from any app while a page is scrolled, because the controls never have the keyboard.
+fn bind_escape(mut window: ui.Window, s: State, is_on: bool) needs { TraySys, ui.WindowHost } {
+    let (os, id) = (std.os.target(), hotkey_id(MODES.len()))
+    if os is .Linux {
+        if s.has_keys { let _ = bind_x11_keys(s.settings, is_on) }
+    } else if is_on {
+        let _ = window.register_hotkey(id, if os is .MacOs { 53u32 } else { 0x1Bu32 }, ui.Mods {})
+    } else {
+        let _ = window.unregister_hotkey(id)
     }
 }
 
@@ -435,21 +505,33 @@ fn run(start: Option<Request>)
                     if needs_hide_wait(mode is .Record) { std.time.sleep(std.time.millis(HIDE_DELAY_MS)) }
                 }
                 let seq = s.shot_seq
-                let part: Option<Selection> = if mode is .Record { .None } else { capture_shot(mut s, mode, display, !is_left_open) }
-                // The picker has to be gone as well before a part is recorded.
-                if part is .Some(_) {
+                let picked: Option<(Selection, image.Image)> = if mode is .Record { .None } else { capture_shot(mut s, mode, display, !is_left_open) }
+                // The picker has to be gone as well before a part is recorded or scrolled.
+                if picked is .Some(_) {
                     window.set_visible(false)
                     is_left_open = false
-                    if needs_hide_wait(true) { std.time.sleep(std.time.millis(HIDE_DELAY_MS)) }
+                    if needs_hide_wait(mode.is_recording()) { std.time.sleep(std.time.millis(HIDE_DELAY_MS)) }
                 }
-                if (mode is .Record || part is .Some(_)) && !record_screen(mut window, mut scene, mut s, display, part) { return }
+                let goes_on = match picked {
+                    .Some((part, first)) => if mode is .Scroll {
+                        scroll_screen(mut window, mut scene, mut s, display, part, first)
+                    } else {
+                        record_screen(mut window, mut scene, mut s, display, .Some(part))
+                    }
+                    .None => !(mode is .Record) || record_screen(mut window, mut scene, mut s, display, .None)
+                }
+                if !goes_on { return }
                 // An earlier capture may still wait for its upload, so `is_stale` does not tell.
                 let is_taken = s.shot_seq != seq
                 // Keys pressed while the picker was open would start another capture.
                 if !step_within(mut window, mut scene, mut s, 0) { return }
                 s.request = .None
                 let is_failed = !is_taken && !s.notice.is_empty()
-                if is_taken && s.has_picture() && !export(mut s, true) { is_failed = true }
+                if is_taken && s.has_picture() {
+                    // Why a page ended early matters more than that it was copied.
+                    let early = s.notice.clone()
+                    if !export(mut s, true) { is_failed = true } else if !early.is_empty() { s.notice = move early }
+                }
                 let was_visible = s.is_visible
                 // A cancelled capture brings back only a window that was open.
                 if is_failed || (!is_taken && was_visible) {
@@ -473,8 +555,8 @@ fn run(start: Option<Request>)
             .Trim => if !trim_shot(mut window, mut scene, mut s) { return }
             .Show => show(mut window, mut scene, mut s)
             .Quit => return
-            // The recording ended by itself before the user stopped it.
-            .Stop => {}
+            // The recording or page ended by itself before the user stopped it.
+            .Stop | .Cancel => {}
         }
         scene.invalidate()
     }

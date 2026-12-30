@@ -18,6 +18,7 @@ Recommends: wl-clipboard
 Recommends: xclip
 Suggests: gpu-screen-recorder
 Suggests: wf-recorder
+Suggests: xdotool
 
 %description
 Snapfang stays in the tray, copies every screenshot right away, and saves

@@ -2,7 +2,7 @@
 namespace snapfang
 
 @derive(Copy, Eq)
-enum Icon { Region, Screen, Record, RecordRegion, Stop, Play, Pause, Undo, Select, Arrow, Box, Pen, Text, Redact, Crop, Delete, Settings, Lock }
+enum Icon { Region, Screen, Record, RecordRegion, Scroll, Stop, Play, Pause, Undo, Select, Arrow, Box, Pen, Text, Redact, Crop, Delete, Settings, Lock }
 
 /// One line through `points`, on a grid of 16 by 16. A single point is a dot.
 struct IconLine {
@@ -32,6 +32,14 @@ fn Icon.lines(icon: Icon) -> Vec<IconLine> {
         .RecordRegion => {
             let lines = frame_lines(3.0)
             lines.push(IconLine { points: [(8.0, 8.0)], width: 5.0 })
+            move lines
+        }
+        // The top of the viewfinder, with the page going on below it.
+        .Scroll => {
+            let lines = frame_lines(3.5)
+            lines.truncate(2)
+            lines.push(IconLine { points: [(8.0, 5.5), (8.0, 14.0)] })
+            lines.push(IconLine { points: [(4.5, 10.5), (8.0, 14.0), (11.5, 10.5)] })
             move lines
         }
         .Stop => [IconLine { points: [(3.5, 8.0), (12.5, 8.0)], width: 9.0, is_round: false }]

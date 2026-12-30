@@ -11,7 +11,7 @@ Package {
         macos: Link {
             c_sources: ["native/tray_mac.m"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
-            frameworks: ["AppKit", "AVFoundation", "CoreGraphics", "CoreMedia", "CoreVideo", "Foundation", "QuartzCore", "ScreenCaptureKit"]
+            frameworks: ["AppKit", "ApplicationServices", "AVFoundation", "CoreGraphics", "CoreMedia", "CoreVideo", "Foundation", "QuartzCore", "ScreenCaptureKit"]
         }
         linux: Link {
             c_sources: ["native/tray_linux.c"]

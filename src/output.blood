@@ -1,6 +1,8 @@
 /// Gets the result out: to the clipboard, or to one folder that is the same on every system.
 namespace snapfang
 
+const COPIED: str = "Copied to the clipboard."
+
 /// Copies `png` to the clipboard.
 pub fn copy_png(png: Vec<u8>)
     needs { TraySys, std.sys.Env, std.sys.Fs, std.sys.Process }

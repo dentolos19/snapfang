@@ -1,4 +1,4 @@
-/// The floating window that shows how long a recording has run and stops it.
+/// The floating window that shows how a recording or a scrolled page goes, and ends it.
 namespace snapfang
 
 const CONTROLS_WIDTH: f32 = 196.0
@@ -8,15 +8,28 @@ const PANEL_MARGIN: f32 = 24.0
 
 /// Where the controls go: the bottom middle of `desk`, or the top middle when the bottom is `recorded`.
 /// None when both are. `recorded` is none where the system keeps the controls out of the video.
-fn controls_spot(desk: ui.Rect, recorded: Option<ui.Rect>) -> Option<ui.canvas.Pt> {
-    let x = desk.x + (desk.w - CONTROLS_WIDTH) / 2.0
-    for y in [desk.y + desk.h - CONTROLS_HEIGHT - PANEL_MARGIN, desk.y + PANEL_MARGIN] {
-        let is_recorded = recorded is .Some(area)
-            && x < area.x + area.w && area.x < x + CONTROLS_WIDTH
-            && y < area.y + area.h && area.y < y + CONTROLS_HEIGHT
-        if !is_recorded { return .Some(ui.canvas.Pt.new(x, y)) }
+fn controls_spot(desk: ui.Rect, recorded: Option<ui.Rect>) -> Option<ui.canvas.Pt> { free_spot(desk, CONTROLS_WIDTH, [0.5], recorded) }
+
+/// The first place at the bottom or top of `desk` where controls of this width do not cover `taken`.
+/// Each of `columns` goes from 0 at the left edge to 1 at the right one.
+fn free_spot(desk: ui.Rect, width: f32, columns: [f32], taken: Option<ui.Rect>) -> Option<ui.canvas.Pt> {
+    for column in columns {
+        let x = desk.x + PANEL_MARGIN + (desk.w - width - PANEL_MARGIN * 2.0) * column
+        for y in [desk.y + desk.h - CONTROLS_HEIGHT - PANEL_MARGIN, desk.y + PANEL_MARGIN] {
+            let is_taken = taken is .Some(area)
+                && x < area.x + area.w && area.x < x + width
+                && y < area.y + area.h && area.y < y + CONTROLS_HEIGHT
+            if !is_taken { return .Some(ui.canvas.Pt.new(x, y)) }
+        }
     }
     .None
+}
+
+/// Where a part is on its display. With several displays, Linux counts from the corner of all of them.
+fn part_on(at: ui.DisplayMetrics, part: Selection) -> ui.Rect {
+    if !(std.os.target() is .Linux) { return part.points }
+    let frame = at.frame_rect()
+    ui.Rect.new(part.points.x - frame.x, part.points.y - frame.y, part.points.w, part.points.h)
 }
 
 /// The part of a display without its bars, counted from the top left corner of that display.
@@ -49,26 +62,42 @@ fn open_controls(display: Option<ui.DisplayMetrics>, part: Option<Selection>) ->
     let recorded: Option<ui.Rect> = if !is_linux {
         .None
     } else if part is .Some(p) {
-        .Some(ui.Rect.new(p.points.x - frame.x, p.points.y - frame.y, p.points.w, p.points.h))
+        .Some(part_on(at, p))
     } else {
         .Some(ui.Rect.new(0.0, 0.0, frame.w, frame.h))
     }
     let .Some(spot) = controls_spot(desk_of(at), recorded) else { return [] }
-    let margin: Option<i32> = .Some(PANEL_MARGIN.to_i32())
-    let is_low = spot.y > frame.h / 2.0
-    let edge = ui.WaylandOptions { layer: .Some(.Overlay), top: if is_low { .None } else { margin }, bottom: if is_low { margin } else { .None } }
-    let window = open_panel(at, "Snapfang Controls", ui.Size { w: CONTROLS_WIDTH, h: CONTROLS_HEIGHT }, spot, edge)
-    // Older Windows cannot hide a window from recorders.
-    let is_kept_out = if !is_linux { window.set_screen_share_private(true) } else { !is_wayland() || window.uses_layer_shell() }
+    open_capsule(at, CONTROLS_WIDTH, spot, is_linux)
+}
+
+/// Opens the window of the controls at `spot`, or nothing where it would end up in the picture.
+/// `is_beside` says that it does not cover what is captured there.
+fn open_capsule(at: ui.DisplayMetrics, width: f32, spot: ui.canvas.Pt, is_beside: bool) -> Vec<ui.Window>
+    needs { std.sys.Env, ui.WaylandHost, ui.WindowHost }
+{
+    let (frame, margin, none): (ui.Rect, Option<i32>, Option<i32>) = (at.frame_rect(), .Some(PANEL_MARGIN.to_i32()), .None)
+    let (is_low, off_center) = (spot.y > frame.h / 2.0, spot.x + width / 2.0 - frame.w / 2.0)
+    let edge = ui.WaylandOptions {
+        layer: .Some(.Overlay), top: if is_low { none } else { margin }, bottom: if is_low { margin } else { none },
+        left: if off_center < -width / 2.0 { margin } else { none }, right: if off_center > width / 2.0 { margin } else { none },
+    }
+    let window = open_panel(at, "Snapfang Controls", ui.Size { w: width, h: CONTROLS_HEIGHT }, spot, edge)
+    // Older Windows cannot hide a window from recorders, and only layers stay where they are put on Wayland.
+    let is_kept_out = if std.os.target() is .Linux { !is_wayland() || window.uses_layer_shell() } else { window.set_screen_share_private(true) || is_beside }
     if !is_kept_out { window.close(); return [] }
     window.set_visible(true)
     [move window]
 }
 
-fn draw_controls(s: State, mut v: ui.View<Msg>) {
+/// What the controls sit on.
+fn capsule(mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
     let pill = v.style(ui.Style { bg: .Some(rgb(CHASSIS)), radius: CONTROLS_HEIGHT / 2.0, border_w: 1.0, border: .Some(rgb(EDGE)) })
     let pad = ui.Insets { left: 18.0, top: 0.0, right: 8.0, bottom: 0.0 }
-    v.row("controls", ui.Box { style: pill, w: .Fill, h: .Fill, gap: 10.0, align: .Center, pad }) { mut v =>
+    v.row("controls", ui.Box { style: pill, w: .Fill, h: .Fill, gap: 10.0, align: .Center, pad }) { mut v => body(mut v) }
+}
+
+fn draw_controls(s: State, mut v: ui.View<Msg>) {
+    capsule(mut v) { mut v =>
         draw_icon(mut v, .Record, 18.0, TALLY)
         v.text("time", clock(s.recording ?? 0), v.style(text_style(15.0, ui.FACE_SEMIBOLD, INK)))
         v.space()

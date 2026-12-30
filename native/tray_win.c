@@ -171,17 +171,26 @@ void snapfang_capture_keep(uint8_t *rgba, size_t rgba_len) {
     captured_rgba = rgba, captured_len = rgba_len;
 }
 
+// Makes Windows count in real pixels on this thread, and returns what to set again afterwards.
+static HANDLE set_awareness(HANDLE to) {
+    typedef HANDLE(WINAPI *SetAwareness)(HANDLE);
+    // Older ones do not have the function.
+    SetAwareness set = (SetAwareness)(void *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetThreadDpiAwarenessContext");
+    return set && to ? set(to) : NULL;
+}
+
+// Per monitor, version 2.
+#define REAL_PIXELS ((HANDLE)(INT_PTR)-4)
+
 int32_t snapfang_capture_take(int32_t x, int32_t y, int32_t w, int32_t h, int32_t exclude_self, int32_t *out_w, int32_t *out_h) {
     (void)x, (void)y, (void)w, (void)h, (void)exclude_self;
     forget_capture();
-    // Per monitor, version 2. Without it Windows hands back a scaled picture. Older ones do not have the function.
-    typedef HANDLE(WINAPI *SetAwareness)(HANDLE);
-    SetAwareness set_awareness = (SetAwareness)(void *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetThreadDpiAwarenessContext");
-    HANDLE old = set_awareness ? set_awareness((HANDLE)(INT_PTR)-4) : NULL;
+    // Without this Windows hands back a scaled picture.
+    HANDLE old = set_awareness(REAL_PIXELS);
     POINT at;
     MONITORINFO info = {.cbSize = sizeof(info)};
     if (GetCursorPos(&at) && GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &info)) captured_rgba = read_desktop(info.rcMonitor);
-    if (old) set_awareness(old);
+    set_awareness(old);
     if (!captured_rgba) return 0;
     *out_w = info.rcMonitor.right - info.rcMonitor.left;
     *out_h = info.rcMonitor.bottom - info.rcMonitor.top;
@@ -314,4 +323,34 @@ int32_t snapfang_has_x11_keys(void) { return 0; }
 uint32_t snapfang_bind_x11_keys(const uint8_t *keys, size_t keys_len) {
     (void)keys, (void)keys_len;
     return 0;
+}
+
+int32_t snapfang_can_scroll(void) { return 1; }
+
+// A move of the pointer to a pixel of the desktop. Windows takes 65536 steps for the whole width and height, and the
+// middle of a pixel is sure to lead back to it.
+static INPUT move_to(LONG x, LONG y) {
+    int64_t left = GetSystemMetrics(SM_XVIRTUALSCREEN), top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    int64_t w = GetSystemMetrics(SM_CXVIRTUALSCREEN), h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    return (INPUT){.type = INPUT_MOUSE, .mi = {
+        .dx = w > 0 ? (LONG)(((x - left) * 65536 + 32768) / w) : 0,
+        .dy = h > 0 ? (LONG)(((y - top) * 65536 + 32768) / h) : 0,
+        .dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+    }};
+}
+
+// The wheel turns what is under the pointer. Going there and back in one batch, so that the user can still reach the
+// controls, is adapted from SpatterShot, https://github.com/ahmethacibalgil/spattershot, MIT License,
+// Copyright (c) 2026 Ahmet Faruk Hacıbalgil.
+int32_t snapfang_scroll_down(int32_t x, int32_t y, int32_t notches) {
+    HANDLE old = set_awareness(REAL_PIXELS);
+    POINT back;
+    bool is_sent = false;
+    if (GetCursorPos(&back)) {
+        INPUT turn = {.type = INPUT_MOUSE, .mi = {.mouseData = (DWORD)(-notches * WHEEL_DELTA), .dwFlags = MOUSEEVENTF_WHEEL}};
+        INPUT all[3] = {move_to(x, y), turn, move_to(back.x, back.y)};
+        is_sent = SendInput(3, all, sizeof(INPUT)) == 3;
+    }
+    set_awareness(old);
+    return is_sent;
 }

@@ -582,3 +582,11 @@ int32_t snapfang_video_peek(const uint8_t *path, size_t path_len, double at, int
     (void)path, (void)path_len, (void)at, (void)w, (void)h, (void)seconds;
     return 0;
 }
+
+// src/scroll.blood runs `xdotool` instead.
+int32_t snapfang_can_scroll(void) { return 0; }
+
+int32_t snapfang_scroll_down(int32_t x, int32_t y, int32_t notches) {
+    (void)x, (void)y, (void)notches;
+    return 0;
+}

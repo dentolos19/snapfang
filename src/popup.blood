@@ -41,7 +41,9 @@ fn draw_popup(s: State, mut v: ui.View<Msg>) {
         }
         v.col("words", ui.Box { gap: 2.0 }) { mut v =>
             v.text("done", if is_video { "Recording saved" } else { "Copied to the clipboard" }, v.style(text_style(13.0, ui.FACE_SEMIBOLD, INK)))
-            v.text("next", if is_video { "Click to trim" } else { "Click to edit" }, v.style(text_style(12.0, ui.FACE_REGULAR, MUTED)))
+            // A page that ended early leaves a notice, which the window shows once it opens from the tray.
+            let next = if is_video { "Click to trim" } else if s.notice.is_empty() || s.notice == COPIED { "Click to edit" } else { "Stopped early. Click to edit" }
+            v.text("next", next, v.style(text_style(12.0, ui.FACE_REGULAR, MUTED)))
         }
     }
     v.on_click(.Ask(.Show))

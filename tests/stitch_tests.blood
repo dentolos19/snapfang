@@ -1,0 +1,183 @@
+namespace snapfang
+
+/// A page of lines of text with uneven gaps, on white. No two lines are the same.
+fn page(w: u64, h: u64) -> image.Image {
+    let pixels: Vec<u8> = Vec.with_capacity(w * h * 4)
+    let (line, left): (u64, u64) = (0, 0)
+    let is_text = false
+    for y in 0..h {
+        if left == 0 {
+            is_text = !is_text
+            if is_text { line += 1 }
+            left = if is_text { 9 } else { 4 + line * 7 % 11 }
+        }
+        left -= 1
+        for x in 0..w {
+            // Letters are 5 pixels wide, and look different in each row of a line.
+            let ink = (x / 5 * 7919 + line * 104729 + left * 31337) * 2654435761 / 65536 % 256
+            let light = if is_text && x > 8 && ink < 110 { ink } else { 255 }
+            pixels.push_bytes([light.to_u8(), (light * 3 / 4).to_u8(), light.to_u8(), 255u8])
+        }
+    }
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels }
+}
+
+/// Rows `from` to `to` of an image.
+fn rows(img: image.Image, from: u64, to: u64) -> image.Image {
+    let row = img.w.to_u64() * 4
+    let pixels: Vec<u8> = []
+    pixels.push_bytes(img.pixels.view_of()[from * row..to * row])
+    image.Image { w: img.w, h: (to - from).to_u32(), pixels: move pixels }
+}
+
+/// The images below each other.
+fn stack(parts: [image.Image]) -> image.Image {
+    let pixels: Vec<u8> = []
+    let h: u32 = 0
+    for part in parts {
+        pixels.push_bytes(part.pixels.view_of())
+        h += part.h
+    }
+    image.Image { w: parts[0].w, h, pixels: move pixels }
+}
+
+/// A sticky bar with a pattern that the page does not have, and a plain edge.
+fn bar(w: u64, h: u64, tint: u64) -> image.Image {
+    let pixels: Vec<u8> = []
+    for y in 0..h {
+        for x in 0..w {
+            let light = if y > 3 && y < h - 3 && (x / 9 + y / 4) % 5 < 2 { 230 } else { tint }
+            pixels.push_bytes([light.to_u8(), light.to_u8(), 60u8, 255u8])
+        }
+    }
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels }
+}
+
+fn plain(w: u64, h: u64, light: u8) -> image.Image {
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels: Vec.filled(w * h * 4, light) }
+}
+
+fn is_equal(a: image.Image, b: image.Image) -> bool { a.w == b.w && a.h == b.h && a.pixels == b.pixels }
+
+test "frames of a scrolling page become the page, pixel for pixel" {
+    let whole = page(300, 1000)
+    let st = Stitcher.new(rows(whole, 0, 200))
+    // Small and large steps, up to 85% of the height.
+    let at: u64 = 0
+    for delta in [1u64, 3u64, 40u64, 120u64, 170u64, 77u64, 169u64, 5u64, 160u64, 55u64] {
+        at += delta
+        assert st.append(rows(whole, at, at + 200)) == StitchStep.Added { delta: delta.to_u32(), total_height: (at + 200).to_u32() }
+    }
+    assert at == 800
+    assert is_equal(st.finish(), whole)
+}
+
+test "a sticky header is kept once, at the top" {
+    let (whole, header) = (page(300, 700), bar(300, 40, 20))
+    let st = Stitcher.new(stack([header.clone(), rows(whole, 0, 200)]))
+    for at in [60u64, 200u64, 330u64, 500u64] {
+        assert st.append(stack([header.clone(), rows(whole, at, at + 200)])) is .Added { .. }
+    }
+    assert is_equal(st.finish(), stack([move header, move whole]))
+}
+
+test "a sticky header and footer are each kept once" {
+    // A plain footer has no pattern to find it by.
+    for footer in [bar(300, 30, 90), plain(300, 30, 128u8)] {
+        let (whole, header) = (page(300, 700), bar(300, 40, 20))
+        let st = Stitcher.new(stack([header.clone(), rows(whole, 0, 200), footer.clone()]))
+        for at in [60u64, 200u64, 330u64, 500u64] {
+            let step = st.append(stack([header.clone(), rows(whole, at, at + 200), footer.clone()]))
+            assert step is .Added { total_height, .. } && total_height.to_u64() == at + 270
+        }
+        assert is_equal(st.finish(), stack([move header, move whole, footer.clone()]))
+    }
+}
+
+test "a header that sticks only after the first scroll does not appear twice" {
+    let (whole, header) = (page(300, 700), bar(300, 40, 20))
+    let st = Stitcher.new(rows(whole, 0, 240))
+    for at in [60u64, 200u64, 330u64, 460u64] {
+        assert st.append(stack([header.clone(), rows(whole, at + 40, at + 240)])) is .Added { .. }
+    }
+    assert is_equal(st.finish(), whole)
+}
+
+test "the end of the page does not grow the result" {
+    let whole = page(300, 300)
+    let st = Stitcher.new(rows(whole, 0, 200))
+    assert st.append(rows(whole, 0, 200)) is .Duplicate
+    assert st.append(rows(whole, 100, 300)) is .Added { .. }
+    for _ in 0..3 { assert st.append(rows(whole, 100, 300)) is .Duplicate }
+    // A text cursor blinks.
+    let blink = rows(whole, 100, 300)
+    for y in 90..102 { for x in 100..106 { for c in 0..3 { blink.pixels[(y * 300 + x) * 4 + c] = 0u8 } } }
+    assert st.append(blink) is .Duplicate
+    assert is_equal(st.finish(), whole)
+}
+
+test "a scrollbar that moves does not hide the overlap" {
+    let whole = page(400, 700)
+    let st = Stitcher.new(rows(whole, 0, 200))
+    for at in [90u64, 240u64, 400u64, 500u64] {
+        let shown = rows(whole, at, at + 200)
+        let thumb = at * 200 / 700
+        for y in thumb..thumb + 57 { for x in 380..398 { for c in 0..3 { shown.pixels[(y * 400 + x) * 4 + c] = 70u8 } } }
+        assert st.append(shown) is .Added { total_height, .. } && total_height.to_u64() == at + 200
+        // At its end, only the scrollbar still moves.
+        assert st.append(rows(whole, at, at + 200)) is .Duplicate
+    }
+}
+
+test "a frame that does not continue the page is refused, and the next one that does is not" {
+    let whole = page(300, 1000)
+    let st = Stitcher.new(rows(whole, 0, 200))
+    assert st.append(page(299, 200)) is .Mismatch
+    assert st.append(page(300, 199)) is .Mismatch
+    assert st.append(image.Image { w: 300u32, h: 200u32, pixels: [] }) is .Mismatch
+    // It scrolled too far, up, or to something else.
+    assert st.append(rows(whole, 600, 800)) is .Mismatch
+    assert st.append(plain(300, 200, 255u8)) is .Mismatch
+    assert st.append(bar(300, 200, 20)) is .Mismatch
+    assert st.append(rows(whole, 100, 300)) is .Added { .. }
+    assert st.append(rows(whole, 0, 200)) is .Mismatch
+    assert is_equal(st.finish(), rows(whole, 0, 300))
+}
+
+test "plain areas and repeating patterns are not guessed" {
+    let st = Stitcher.new(plain(300, 200, 255u8))
+    assert st.append(plain(300, 200, 255u8)) is .Duplicate
+    assert st.append(plain(300, 200, 90u8)) is .Mismatch
+    // A table without text looks the same after every row of it.
+    let line = stack([plain(300, 18, 255u8), plain(300, 2, 60u8)])
+    let table = stack([line.clone() for _ in 0..20])
+    let repeating = Stitcher.new(rows(table, 0, 200))
+    assert repeating.append(rows(table, 7, 207)) is .Mismatch
+    assert is_equal(repeating.finish(), rows(table, 0, 200))
+}
+
+test "the result stops growing at the largest size" {
+    let whole = page(64, 3000)
+    // The first frame can be at the limit already.
+    let full = Stitcher.new(rows(stack([whole.clone() for _ in 0..6]), 0, MAX_STITCH_HEIGHT))
+    let next = stack([rows(whole, 0, 1000) for _ in 0..17])
+    assert !(full.append(rows(next, 0, MAX_STITCH_HEIGHT)) is .Added { .. })
+
+    let st = Stitcher.new(stack([plain(64, MAX_STITCH_HEIGHT - 1100, 255u8), rows(whole, 0, 1000)]))
+    let shown = stack([plain(64, MAX_STITCH_HEIGHT - 1200, 255u8), rows(whole, 0, 1100)])
+    assert st.append(shown) == StitchStep.Added { delta: 100u32, total_height: MAX_STITCH_HEIGHT.to_u32() }
+    assert st.append(stack([plain(64, MAX_STITCH_HEIGHT - 1201, 255u8), rows(whole, 0, 1101)])) is .TooTall
+    let result = st.finish()
+    assert result.h.to_u64() == MAX_STITCH_HEIGHT && result.pixels.len() == MAX_STITCH_HEIGHT * 64 * 4
+}
+
+test "a full Retina frame is added quickly" {
+    let whole = page(2880, 2600)
+    let st = Stitcher.new(rows(whole, 0, 1800))
+    let frames = [rows(whole, 500, 2300), rows(whole, 800, 2600)]
+    let started = std.perf.now_ns()
+    for shown in frames { assert st.append(shown) is .Added { .. } }
+    let took = (std.perf.now_ns() - started) / 2_000_000
+    // It takes a few milliseconds in a release build. Tests are not optimized, and build machines are slow.
+    assert took < 1000
+}

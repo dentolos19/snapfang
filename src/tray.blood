@@ -26,24 +26,34 @@ pub extern service TraySys {
     fn take_keys(keys: [u8]) = "snapfang_take_keys"
     fn has_x11_keys() -> i32 = "snapfang_has_x11_keys"
     fn bind_x11_keys(keys: [u8]) -> u32 = "snapfang_bind_x11_keys"
+    fn can_scroll() -> i32 = "snapfang_can_scroll"
+    fn scroll_down(x: i32, y: i32, notches: i32) -> i32 = "snapfang_scroll_down"
 }
 
-/// What the tray can ask for, and what one Snapfang can ask of another.
-pub const ACTIONS: [(str, Request); 7] = [
+/// What the tray can ask for, and what one Snapfang can ask of another. New ones go last, because the other one may
+/// be of another version.
+pub const ACTIONS: [(str, Request); 10] = [
     ("Capture Region", .Capture(.Region)), ("Capture Screen", .Capture(.Screen)),
     ("Record Screen", .Capture(.Record)), ("Record Region", .Capture(.RecordRegion)),
     ("Stop Recording", .Stop), ("Show Snapfang", .Show), ("Quit Snapfang", .Quit),
+    ("Capture Scroll", .Capture(.Scroll)), ("Finish Scroll", .Stop), ("Cancel Scroll", .Cancel),
 ]
 
 /// What `TraySys.poll` returns when nothing was chosen.
 const NOTHING: i32 = -1
 
+/// The KeySym of Escape.
+const X11_ESCAPE: u32 = 0xFF1B
+
 /// Stands for a separator in a menu.
 const LINE: i32 = -1
 
+const IDLE_MENU: [i32; 8] = [0, 1, 2, 3, 7, LINE, 5, 6]
+const RECORD_MENU: [i32; 3] = [4, LINE, 6]
+const SCROLL_MENU: [i32; 4] = [8, 9, LINE, 6]
+
 /// The menu as `TraySys.set` reads it.
-fn tray_menu(is_recording: bool) -> str {
-    let codes: Vec<i32> = if is_recording { [4, LINE, 6] } else { [0, 1, 2, 3, LINE, 5, 6] }
+fn tray_menu(codes: [i32]) -> str {
     let menu = ""
     for code in codes {
         menu = if code == LINE { "$menu-\n" } else { "$menu$code ${ACTIONS[code.to_u64()].0}\n" }
@@ -59,10 +69,13 @@ fn has_tray() -> bool needs { TraySys } { TraySys.is_shown() != 0 }
 /// Shows in the tray how long the recording has run, or that there is none.
 fn show_in_tray(recording: Option<u64>) needs { TraySys } {
     match recording {
-        .Some(seconds) => TraySys.set(tray_menu(true), clock(seconds), 1)
-        .None => TraySys.set(tray_menu(false), "", 0)
+        .Some(seconds) => TraySys.set(tray_menu(RECORD_MENU), clock(seconds), 1)
+        .None => TraySys.set(tray_menu(IDLE_MENU), "", 0)
     }
 }
+
+/// Offers to end the page that is being scrolled.
+fn show_scroll_in_tray() needs { TraySys } { TraySys.set(tray_menu(SCROLL_MENU), "", 0) }
 
 /// What was chosen in the tray, or asked for by another Snapfang.
 fn poll_tray() -> Option<Request> needs { TraySys } {
@@ -83,6 +96,9 @@ fn action_code(request: Request) -> i32 {
     NOTHING
 }
 
+/// What a button or menu calls the mode.
+fn Mode.action_name(mode: Mode) -> str { ACTIONS[action_code(.Capture(mode)).to_u64()].0.clone() }
+
 /// Takes the screenshot keys of the system while Snapfang runs, or gives them back.
 fn take_system_keys(is_on: bool) needs { TraySys } {
     TraySys.take_keys(if is_on { system_keys_text(std.os.target()) } else { "" })
@@ -98,8 +114,11 @@ fn keys_text(all: Vec<(Shortcut, Mode)>) -> str {
     move text
 }
 
-/// Takes the user's own keys on X11, where Blood cannot register them. Returns the modes that got theirs.
-fn bind_x11_keys(settings: Settings) -> Vec<Mode> needs { TraySys } {
-    let bound = TraySys.bind_x11_keys(keys_text([(settings.keys[i].clone(), MODES[i]) for i in 0..MODES.len()]))
+/// Takes the user's own keys on X11, where Blood cannot register them, and Escape while a page is scrolled.
+/// Returns the modes that got theirs.
+fn bind_x11_keys(settings: Settings, is_scrolling: bool) -> Vec<Mode> needs { TraySys } {
+    let text = keys_text([(settings.keys[i].clone(), MODES[i]) for i in 0..MODES.len()])
+    if is_scrolling { text = "$text${action_code(.Cancel)} $X11_ESCAPE 0\n" }
+    let bound = TraySys.bind_x11_keys(text)
     [MODES[i] for i in 0..MODES.len() if (bound & (1u32 << i.to_u32())) != 0u32]
 }

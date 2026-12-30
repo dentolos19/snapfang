@@ -1,0 +1,163 @@
+namespace snapfang
+
+const VIEW: u64 = 120
+
+priv fn scrolling(can_auto: bool, is_auto: bool) -> State { State { scroll: .Some(Scroll { height: VIEW.to_u32(), can_auto, is_auto }) } }
+
+/// Scrolls a page without a screen. `ask` says what the user does in each turn, and each frame is as far down as `places`
+/// say. Returns the result and how often the page was pushed.
+fn walk(mut s: State, places: Vec<u64>, ask: |u64| -> Option<Request>) -> (Option<image.Image>, u64) {
+    let whole = page(200, 600)
+    let (turns, looks, pushes): (u64, u64, u64) = (0, 0, 0)
+    provide { std.sys.Clock.Test } {
+        std.sys.Clock.Test.set_step(std.time.millis(100))
+        let result = scroll_page(mut s, rows(whole, 0, VIEW), { mut s =>
+            s.request = ask(turns)
+            turns += 1
+            assert turns < 500
+            !(s.request is .Some(.Quit))
+        }, { _ =>
+            if looks >= places.len() { return .None }
+            looks += 1
+            .Some(rows(whole, places[looks - 1], places[looks - 1] + VIEW))
+        }, { => pushes += 1; true })
+        (move result, pushes)
+    }
+}
+
+test "a page the user scrolls is joined until they are done" {
+    // The same key, the same command, Done, and the tray all end it.
+    for done in [Request.Stop, .Capture(.Scroll)] {
+        let s = scrolling(false, false)
+        // It rests at the end for as long as the user likes.
+        let places: Vec<u64> = [0, 40, 90, 90, 90, 90, 90, 90, 150]
+        for _ in 0..200 { places.push(150) }
+        let (result, pushes) = walk(mut s, places) { turn => if turn >= 60 { .Some(done) } else { .None } }
+        assert result is .Some(img) && is_equal(img, rows(page(200, 600), 0, 150 + VIEW)) && pushes == 0
+        assert s.scroll is .Some(scroll) && scroll.height == 270u32 && scroll.label() == "Scroll · 270 px" && s.request is .None
+    }
+}
+
+test "cancelling and quitting leave nothing behind, and other actions change nothing" {
+    for (asked, is_kept) in [(Request.Cancel, false), (Request.Quit, false), (Request.Show, true), (Request.Capture(.Region), true)] {
+        let s = scrolling(false, false)
+        let (result, _) = walk(mut s, [0, 40, 80, 80, 80, 80, 80, 80]) { turn => if turn == 8 { .Some(asked) } else if turn == 12 { .Some(.Stop) } else { .None } }
+        assert result is .Some(_) == is_kept && s.shots.is_empty()
+    }
+}
+
+test "scrolling by itself ends at the bottom of the page, and is pushed only after a frame that fits" {
+    let s = scrolling(true, true)
+    let (result, pushes) = walk(mut s, [0, 50, 100, 150, 150, 150, 150, 400]) { _ => .None }
+    assert result is .Some(img) && img.h == 270u32
+    // Once after each frame but the last.
+    assert pushes == 6 && s.notice.is_empty()
+}
+
+test "a page that jumps too far is not pushed further, and goes on once the user finds the way back" {
+    let s = scrolling(true, true)
+    let (result, pushes) = walk(mut s, [50, 400, 400, 400, 400, 80, 80, 80, 80, 80, 80]) { turn => if turn == 60 { .Some(.Stop) } else { .None } }
+    assert result is .Some(img) && img.h == 200u32 && pushes == 1
+    assert s.scroll is .Some(scroll) && !scroll.is_auto && !scroll.is_lost
+}
+
+test "what there is stays when a frame cannot be taken" {
+    let s = scrolling(false, false)
+    let (result, _) = walk(mut s, [50, 100]) { _ => .None }
+    assert result is .Some(img) && img.h == 220u32
+}
+
+test "each frame moves the scroll on, and the largest size ends it" {
+    let scroll = Scroll { height: 100, is_auto: true }
+    assert scroll.follow(.Duplicate) is .Going && scroll.follow(.Duplicate) is .Going
+    // News starts the count again.
+    assert scroll.follow(.Added { delta: 20, total_height: 120 }) is .Going && scroll.height == 120u32 && scroll.label() == "Auto · 120 px"
+    assert scroll.follow(.Duplicate) is .Going && scroll.follow(.Mismatch) is .Going && scroll.label() == "Auto · 120 px"
+    assert scroll.follow(.Mismatch) is .Going && scroll.label() == "Scroll back a little" && scroll.is_auto
+    assert scroll.follow(.Mismatch) is .Going && !scroll.is_auto
+    for _ in 0..10 { assert scroll.follow(.Duplicate) is .Going }
+    assert scroll.follow(.TooTall) is .Full && scroll.height == 120u32
+    let tall = scrolling(false, false)
+    let whole = page(64, 1001)
+    // The next frame would go one row past the limit.
+    let is_ended = false
+    let result = provide { std.sys.Clock.Test } {
+        std.sys.Clock.Test.set_step(std.time.millis(100))
+        scroll_page(mut tall, stack([plain(64, MAX_STITCH_HEIGHT - 1000, 255u8), rows(whole, 0, 1000)]), { _ => true }, { _ =>
+            assert !is_ended
+            is_ended = true
+            .Some(stack([plain(64, MAX_STITCH_HEIGHT - 1001, 255u8), rows(whole, 0, 1001)]))
+        }, { => true })
+    }
+    assert result is .Some(img) && img.h.to_u64() == MAX_STITCH_HEIGHT && tall.notice == TOO_TALL
+}
+
+test "the controls of a scroll finish, cancel, and scroll by themselves only where that works" {
+    provide { ui.WindowHost } {
+        let window = ui.Window.open(SCROLL_WIDTH, CONTROLS_HEIGHT, "", .Dark, ui.SurfaceMode.Headless {})
+        for can_auto in [true, false] {
+            let s = scrolling(can_auto, false)
+            let scene = ui.Scene.new<Msg>(SCROLL_WIDTH, CONTROLS_HEIGHT)
+            let _ = scene.step_host_with(s, mut window, draw_scroll_controls)
+            for (x, asked) in [(SCROLL_WIDTH - 30.0, Request.Stop), (SCROLL_WIDTH - 100.0, Request.Cancel)] {
+                scene.input_with(mut s, .Down { x, y: 24.0 }, draw_scroll_controls, update)
+                scene.input_with(mut s, .Up { x, y: 24.0 }, draw_scroll_controls, update)
+                assert s.request is .Some(found) && found == asked
+            }
+            s.request = .None
+            let x = SCROLL_WIDTH - 160.0
+            scene.input_with(mut s, .Down { x, y: 24.0 }, draw_scroll_controls, update)
+            scene.input_with(mut s, .Up { x, y: 24.0 }, draw_scroll_controls, update)
+            assert s.request is .None && s.scroll is .Some(scroll) && scroll.is_auto == can_auto
+            scene.input_with(mut s, .Key { key: .Escape, mods: ui.Mods {} }, draw_scroll_controls, update)
+            assert s.request is .Some(.Cancel)
+        }
+        window.close()
+    }
+}
+
+test "Escape cancels from any app, but only while a page is scrolled" {
+    provide { ui.WindowHost } {
+        let window = ui.Window.open(1080.0, 740.0, "", .Dark, ui.SurfaceMode.Headless {})
+        for is_scrolling in [true, false] {
+            let s = if is_scrolling { scrolling(false, false) } else { State {} }
+            let scene = ui.Scene.new<Msg>(1080.0, 740.0)
+            frame(mut scene, mut window, s)
+            scene.input_with(mut s, .Key { key: .Hotkey { id: hotkey_id(MODES.len()) }, mods: ui.Mods {} }, draw, update)
+            assert s.request is .Some(.Cancel) == is_scrolling && s.is_busy() == is_scrolling
+        }
+        window.close()
+    }
+}
+
+test "the controls of a scroll stay beside the area wherever there is room" {
+    let desk = ui.Rect.new(0.0, 0.0, 1440.0, 900.0)
+    let (low, high) = (900.0 - CONTROLS_HEIGHT - PANEL_MARGIN, PANEL_MARGIN)
+    let (middle, right, left) = ((1440.0 - SCROLL_WIDTH) / 2.0, 1440.0 - SCROLL_WIDTH - PANEL_MARGIN, PANEL_MARGIN)
+    for (area, x, y) in [
+        (ui.Rect.new(400.0, 100.0, 600.0, 500.0), middle, low), (ui.Rect.new(400.0, 300.0, 600.0, 600.0), middle, high),
+        (ui.Rect.new(400.0, 0.0, 600.0, 900.0), right, low), (ui.Rect.new(500.0, 0.0, 940.0, 900.0), left, low),
+    ] { assert free_spot(desk, SCROLL_WIDTH, [0.5, 1.0, 0.0], .Some(area)) is .Some(at) && at.x == x && at.y == y }
+    assert free_spot(desk, SCROLL_WIDTH, [0.5, 1.0, 0.0], .Some(desk)) is .None
+}
+
+test "a scroll moves the page by at most half of the area, and leaves the pointer alone" {
+    for (h, notches) in [(80.0f32, 1i32), (399.0, 1), (400.0, 2), (900.0, 4), (3000.0, 5)] { assert notches_for(ui.Rect.new(0.0, 0.0, 500.0, h)) == notches }
+    let command = scroll_command(300, 400, 2)
+    assert command[2] == "300" && command[3] == "400" && command[6] == "2" && command[command.len() - 1] == "restore"
+}
+
+test "the launcher fits into the smallest window" {
+    provide { ui.WindowHost } {
+        let s = State { has_keys: true, hotkeys: [.Region, .Screen, .Record, .RecordRegion, .Scroll] }
+        let window = ui.Window.open(760.0, 480.0, "", .Dark, ui.SurfaceMode.Headless {})
+        let scene = ui.Scene.new<Msg>(760.0, 480.0)
+        frame(mut scene, mut window, s)
+        // Near the outer corners of the first and last cell, which are inside of the window.
+        for (x, y, mode) in [(45.0f32, 130.0f32, Mode.Region), (715.0, 130.0, .Record), (45.0, 365.0, .RecordRegion), (715.0, 365.0, .Scroll)] {
+            click(mut scene, mut window, mut s, x, y, .Left)
+            assert s.request is .Some(.Capture(found)) && found == mode
+        }
+        window.close()
+    }
+}
