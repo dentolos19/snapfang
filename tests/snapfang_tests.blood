@@ -46,10 +46,12 @@ test "every system's commands end in the file" {
         }
         for tool in ["gpu-screen-recorder", "wf-recorder", "ffmpeg"] {
             for area in [Option<ui.Rect>.None, .Some(ui.Rect.new(8.0, 6.0, 20.0, 10.0))] {
-                let argv = record_command(os, tool, 0, area, "/tmp/video.mp4")
-                assert argv[argv.len() - 1] == "/tmp/video.mp4"
-                // An option without its value would swallow the path.
-                assert os is .MacOs || !argv[argv.len() - 2].starts_with("-") || argv[argv.len() - 2] == "-o" || argv[argv.len() - 2] == "-f"
+                for output in [0i32, -1i32] {
+                    let argv = record_command(os, tool, output, area, "/tmp/video.mp4")
+                    assert argv[argv.len() - 1] == "/tmp/video.mp4"
+                    // An option without its value would swallow the path.
+                    assert os is .MacOs || !argv[argv.len() - 2].starts_with("-") || argv[argv.len() - 2] == "-o" || argv[argv.len() - 2] == "-f"
+                }
             }
         }
     }
@@ -368,7 +370,7 @@ test "each hotkey asks for its mode, and Record shows how long it has run" {
         let scene = ui.Scene.new<Msg>(1080.0, 740.0)
         frame(mut scene, mut window, s)
         for i in 0..MODES.len() {
-            scene.input_with(mut s, .Key { key: .Hotkey { id: i.to_u32() }, mods: ui.Mods {} }, draw, update)
+            scene.input_with(mut s, .Key { key: .Hotkey { id: hotkey_id(i) }, mods: ui.Mods {} }, draw, update)
             assert s.request is .Some(.Capture(mode)) && mode == MODES[i]
         }
         window.close()
@@ -410,6 +412,8 @@ test "a part is recorded in the units and from the corner each recorder uses" {
     assert record_area(.Windows, false, origin, .Some(part)) == .Some(ui.Rect.new(20.0, 40.0, 302.0, 200.0))
     assert record_area(.MacOs, false, whole, .None) == .Some(whole)
     assert record_area(.Windows, false, origin, .None) is .None
+    assert record_area(.Windows, false, whole, .Some(part)) == .Some(ui.Rect.new(-1260.0, 140.0, 302.0, 200.0))
+    assert record_area(.Windows, false, whole, .None) == .Some(whole)
 }
 
 test "the controls stay out of what is recorded" {
@@ -481,6 +485,11 @@ test "keys are saved as each system numbers them, and only with more than Shift"
         assert pressed_keys(.MacOs, key_event(key, 0, mods)) is .None
     }
     assert default_keys(.Windows)[3].code == 0x34u32 && default_keys(.MacOs)[3].code == 21u32
+    // Blood calls Ctrl on Windows what it calls Cmd on a Mac.
+    for os in [std.os.Os.MacOs, std.os.Os.Windows] {
+        let caps = default_keys(os)[0].caps(os)
+        assert caps.len() == 3 && caps[0] == "Ctrl" && caps[1] == "Shift" && caps[2] == "1"
+    }
 }
 
 test "the settings survive a restart, and a damaged file means the defaults" {
@@ -514,7 +523,7 @@ test "new keys replace the old ones, unless another capture has them" {
         scene.invalidate()
         frame(mut scene, mut window, s)
         // The keys of another capture say so instead of starting it.
-        scene.input_with(mut s, .Key { key: .Hotkey { id: 0u32 }, mods: ui.Mods {} }, draw, update)
+        scene.input_with(mut s, .Key { key: .Hotkey { id: hotkey_id(0) }, mods: ui.Mods {} }, draw, update)
         assert s.request is .None && s.learning is .Some(_) && s.notice.contains("Capture Region")
         s.learn(Shortcut { ..s.settings.keys[3].clone() })
         assert s.learning is .Some(_) && !s.is_unsaved && s.notice.contains("Record Region")
@@ -575,7 +584,7 @@ test "a right click opens a menu for what is there" {
         click(mut scene, mut window, mut s, x, y, .Right)
         assert s.tool is .Arrow && s.selected is .Some(0) && s.menu is .Some(_) && s.draft is .None
         // The keys that work from anywhere still do, Escape closes the menu, and so does a click beside it.
-        scene.input_with(mut s, .Key { key: .Hotkey { id: 1u32 }, mods: ui.Mods {} }, draw, update)
+        scene.input_with(mut s, .Key { key: .Hotkey { id: hotkey_id(1) }, mods: ui.Mods {} }, draw, update)
         assert s.request is .Some(.Capture(.Screen)) && s.menu is .None
         s.request = .None
         scene.invalidate()

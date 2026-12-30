@@ -27,7 +27,7 @@ New-Item $out -ItemType Directory -Force | Out-Null
 # Snapfang saves below this folder.
 $env:USERPROFILE = $out
 
-$CTRL, $SHIFT, $ENTER, $UP, $DOWN = 0x11, 0x10, 0x0D, 0x26, 0x28
+$CTRL, $SHIFT = 0x11, 0x10
 $failed = 0
 
 function Check([string]$name, [bool]$isOk, [string]$detail = '') {
@@ -83,12 +83,17 @@ function Test-Window([string]$title) {
 }
 
 # Opens the tray menu as a click on the icon does. The icon itself can be anywhere, or hidden behind an arrow.
-function Select-TrayItem([int[]]$keys) {
+function Select-TrayItem([string]$name, [bool]$isFirst) {
     Move-Pointer 200 200
     [void][Test.Native]::PostMessageW([Test.Native]::FindWindowW('SnapfangTray', [NullString]::Value), 0x8001, [IntPtr]::Zero, [IntPtr]0x0205)
     Start-Sleep -Seconds 1
-    Save-Screen "tray-$($keys[0])"
-    foreach ($key in $keys) { Send-Keys $key; Start-Sleep -Milliseconds 200 }
+    Save-Screen "tray-$name"
+    # The type of every menu in Windows.
+    $area = [Test.Native+Rect]::new()
+    [void][Test.Native]::GetWindowRect([Test.Native]::FindWindowW('#32768', [NullString]::Value), [ref]$area)
+    Move-Pointer ($area.Left + 60) $(if ($isFirst) { $area.Top + 14 } else { $area.Bottom - 14 })
+    Set-Button $true
+    Set-Button $false
 }
 
 function Get-Saved([string]$extension) { @(Get-ChildItem $pictures -Filter "*.$extension" -ErrorAction Ignore | Sort-Object LastWriteTime) }
@@ -189,11 +194,11 @@ $form = [System.Windows.Forms.Form]@{ Text = 'Backdrop'; FormBorderStyle = 'None
     [void](Wait-Until { Test-Window 'Snapfang Controls' })
     Start-Sleep -Seconds 4
     # Stop Recording is the first item.
-    Select-TrayItem $DOWN, $ENTER
+    Select-TrayItem 'stop' $true
     Test-Video 'record-region' $before $PART.Width $PART.Height ([System.Drawing.Rectangle]::new(0, 0, 60, 60))
 
     # Quit is the last item.
-    Select-TrayItem $UP, $ENTER
+    Select-TrayItem 'quit' $false
     Check 'Quit in the tray ends the app' $snapfang.WaitForExit(10000)
 } finally {
     foreach ($process in $snapfang, $backdrop) { if ($process -and -not $process.HasExited) { $process.Kill($true) } }

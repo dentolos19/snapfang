@@ -105,12 +105,14 @@ fn record_screen(
 {
     let is_open = true
     s.notice = try {
-        let area = record_area(std.os.target(), is_wayland(), display_area(display)?, part)
-        let output = 0i32
+        let (whole, output) = (display_area(display)?, 0i32)
         if std.os.target() is .Windows && display is .Some(at) {
-            output = TraySys.output_at(at.frame_rect().x.to_i32(), at.frame_rect().y.to_i32())
-            if output < 0 { fail Failed { message: "FFmpeg cannot record a display on a second graphics card." } }
+            let frame = at.frame_rect()
+            output = TraySys.output_at(frame.x.to_i32(), frame.y.to_i32())
+            // The other way to record sees all displays as one. The corner is already in pixels, the size is not.
+            if output < 0 { whole = ui.Rect.new(frame.x, frame.y, (frame.w * at.scale).round(), (frame.h * at.scale).round()) }
         }
+        let area = record_area(std.os.target(), is_wayland(), whole, part)
         let controls = open_controls(display, part)
         defer { for i in 0..controls.len() { controls[i].close() } }
         // With nothing else to stop it, a recording needs the Stop button in the window.
@@ -242,10 +244,10 @@ fn delete_shot(mut s: State) needs { TraySys, std.sys.Fs, std.sys.Process } {
 fn bind_keys(mut window: ui.Window, mut s: State) needs { ui.WindowHost } {
     s.hotkeys = []
     // All of them go first, because two modes may have traded keys.
-    for i in 0..MODES.len() { let _ = window.unregister_hotkey(i.to_u32()) }
+    for i in 0..MODES.len() { let _ = window.unregister_hotkey(hotkey_id(i)) }
     for i in 0..MODES.len() {
         let keys = s.settings.keys[i]
-        if window.register_hotkey(i.to_u32(), keys.code, keys.mods_held()) { s.hotkeys.push(MODES[i]) }
+        if window.register_hotkey(hotkey_id(i), keys.code, keys.mods_held()) { s.hotkeys.push(MODES[i]) }
     }
 }
 
@@ -272,7 +274,7 @@ fn run(start: Request)
     let s = State { is_visible: start is .Show, settings: load_settings() }
     if !s.is_visible { s.request = .Some(start) }
     let window = ui.Window.open(1080.0, 740.0, "Snapfang", .Dark, .Standard {
-        start_hidden: !s.is_visible, unified_toolbar: true, min_w_pt: 760.0, min_h_pt: 440.0,
+        start_hidden: !s.is_visible, unified_toolbar: std.os.target() is .MacOs, min_w_pt: 760.0, min_h_pt: 440.0,
     })
     defer window.close()
     if !window.is_open() { return }

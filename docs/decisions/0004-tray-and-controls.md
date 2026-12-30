@@ -1,6 +1,6 @@
 # 0004. A Tray Icon in Native Code
 
-- Status: Accepted
+- Status: Accepted, with the limit to the first graphics card superseded by 0010
 - Date: 2026-12-29
 
 ## Context

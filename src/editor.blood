@@ -564,7 +564,7 @@ fn cell(s: State, mut v: ui.View<Msg>, i: u64) {
             draw_icon(mut v, mode.icon(), 22.0, if mode.is_recording() { TALLY } else { INK })
             v.space()
             if s.hotkeys.contains(mode) {
-                for cap in s.settings.keys[i].caps() { key_cap(mut v, cap) }
+                for cap in s.settings.keys[i].caps(std.os.target()) { key_cap(mut v, cap) }
             } else if std.os.target() is .Linux {
                 key_cap(mut v, "snapfang ${mode.command()}")
             } else {
@@ -867,9 +867,12 @@ fn menu(s: State, mut v: ui.View<Msg>, open: Menu) {
     }
 }
 
+/// The number of the hotkey for a place in `MODES`. Windows refuses 0.
+fn hotkey_id(place: u64) -> u32 { place.to_u32() + 1u32 }
+
 fn bind_hotkeys(s: State, mut v: ui.View<Msg>) {
     for i in 0..MODES.len() {
-        v.key(.Hotkey { id: i.to_u32() }, ui.Mods {}, if s.learning is .Some(_) { .Taken(i) } else { .Ask(.Capture(MODES[i])) })
+        v.key(.Hotkey { id: hotkey_id(i) }, ui.Mods {}, if s.learning is .Some(_) { .Taken(i) } else { .Ask(.Capture(MODES[i])) })
     }
 }
 

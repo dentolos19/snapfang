@@ -22,7 +22,7 @@ People who explain things with pictures and short videos, and who switch between
 
 ## Scope
 
-- Captures and recordings show the display the pointer is on. Windows can only record displays on the first graphics card.
+- Captures and recordings show the display the pointer is on. On Windows, recordings can miss frames on a second graphics card, in a virtual machine, or in a remote session.
 - With several displays, Linux captures and recordings contain all of them.
 - Linux cannot hide a window from recorders. The controls appear there only when they fit outside the recorded region, and otherwise the tray stops the recording.
 - Linux keys are set in the system settings, because Blood cannot register them there.
