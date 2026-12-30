@@ -89,7 +89,7 @@ struct MenuItem {
 }
 
 @derive(Copy)
-pub enum Choice { HideForRegion, ShowEditor, Copy }
+pub enum Choice { HideForRegion, ShowEditor, Copy, AtLogin }
 
 pub struct State {
     /// The modes whose hotkey the system gave us.
@@ -425,6 +425,7 @@ pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
                 .HideForRegion => s.settings.is_hidden_for_region = !s.settings.is_hidden_for_region
                 .ShowEditor => s.settings.is_editor_shown = !s.settings.is_editor_shown
                 .Copy => s.settings.is_copied = !s.settings.is_copied
+                .AtLogin => s.settings.is_at_login = !s.settings.is_at_login
             }
             s.is_unsaved = true
         }

@@ -19,6 +19,8 @@ struct Settings {
     is_hidden_for_region: bool = true
     is_editor_shown: bool = true
     is_copied: bool = false
+    /// Whether Snapfang starts in the tray when the user signs in.
+    is_at_login: bool = false
     /// In the order of `MODES`.
     keys: Vec<Shortcut> = default_keys(std.os.target())
 }
@@ -100,7 +102,8 @@ fn State.learn(mut s: State, move keys: Shortcut) {
 fn taken_by(i: u64) -> str { "${ACTIONS[i].0} already uses these keys." }
 
 const PANEL_WIDTH: f32 = 540.0
-const PANEL_ROW: f32 = 38.0
+/// All ten rows fit below the bar of the smallest window.
+const PANEL_ROW: f32 = 34.0
 
 fn settings_panel(s: State, mut v: ui.View<Msg>) {
     let is_linux = std.os.target() is .Linux
@@ -118,6 +121,7 @@ fn settings_panel(s: State, mut v: ui.View<Msg>) {
             toggle(mut v, "Hide this window while selecting a region", s.settings.is_hidden_for_region, .Flip(.HideForRegion))
             toggle(mut v, "Show this window after a capture", s.settings.is_editor_shown, .Flip(.ShowEditor))
             toggle(mut v, "Copy screenshots to the clipboard right away", s.settings.is_copied, .Flip(.Copy))
+            toggle(mut v, "Start in the ${tray_name()} when you sign in", s.settings.is_at_login, .Flip(.AtLogin))
             v.rect("line", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(HAIRLINE)) }), h: .Fixed { pt: 1.0 } })
             v.row("keys", ui.Box { h: .Fixed { pt: PANEL_ROW }, align: .Center }) { mut v =>
                 let about = if is_linux { "Bind keys to these commands in your system settings" } else { "Keys that work from any app" }

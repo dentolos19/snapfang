@@ -37,6 +37,7 @@ A small capsule with a red dot, the elapsed time, and Stop. It sits at the botto
 ## Behavior
 
 - The window hides before a capture and returns with the result. The settings can keep it on screen while a region is selected, or in the tray afterwards. It always returns when something went wrong.
+- When the system starts Snapfang, only the tray icon shows. Without a tray, the window opens.
 - A right click opens a menu on a screenshot, a recording, a mark, and each capture. It selects what was clicked and offers only what works there.
 - New keys are pressed, not typed. They need Ctrl, Alt, or Cmd, or a function key, and two actions cannot share them.
 - While recording, Record becomes a red Stop button with the elapsed time, and the other buttons are off.

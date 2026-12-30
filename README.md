@@ -18,7 +18,7 @@ It is written in [Blood](https://github.com/anomalyco/blood) and uses the captur
 - **Trimming**: Cuts the start and end off a recording and keeps the original.
 - **Filmstrip**: Keeps the last eight screenshots and recordings open, so you can go back to one.
 - **Deleting**: Takes a screenshot or recording out of the app and moves its file to the Trash or Recycle Bin.
-- **Settings**: Choose your own keys, whether the window hides while you select a region, whether it opens after a capture, and whether screenshots are copied right away.
+- **Settings**: Choose your own keys, whether the window hides while you select a region, whether it opens after a capture, whether screenshots are copied right away, and whether Snapfang starts in the tray when you sign in. After moving the app, turn that last one off and on again.
 - **Output**: Copies a screenshot to the clipboard, or saves everything to `Pictures/Snapfang`.
 
 ## Shortcuts

@@ -511,6 +511,18 @@ test "the settings survive a restart, and a damaged file means the defaults" {
     }
 }
 
+test "the system starts the tray at sign-in, whatever the path of the app" {
+    assert login_entry(.MacOs, "/Apps & <Tools>/snapfang").contains("<string>/Apps &amp; &lt;Tools>/snapfang</string>\n    <string>tray</string>")
+    assert login_entry(.Linux, "/my apps/100%/a$$b/snapfang").ends_with("\nExec=\"/my apps/100%%/a\\\\$$b/snapfang\" tray\n")
+    assert login_command(.Some("C:\\My Apps\\snapfang.exe"))[8] == "\"C:\\My Apps\\snapfang.exe\" tray"
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home/me")
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", "/home/me/.config")
+        assert login_file(.MacOs)? == "/home/me/Library/LaunchAgents/me.dennise.snapfang.plist"
+        if !(std.os.target() is .Windows) { assert login_file(.Linux)? == "/home/me/.config/autostart/snapfang.desktop" }
+    }
+}
+
 test "new keys replace the old ones, unless another capture has them" {
     provide { ui.WindowHost } {
         let s = State {}
@@ -553,10 +565,10 @@ test "the switches change the settings, and a new shot closes them" {
         click(mut scene, mut window, mut s, 730.0, 26.0, .Left)
         assert s.is_configuring
         // The panel is centered below the bar.
-        let height = PANEL_ROW * 9.0 + 1.0 + 24.0 + 2.0
+        let height = PANEL_ROW * 10.0 + 1.0 + 24.0 + 2.0
         let top = BAR_HEIGHT + 1.0 + (440.0 - BAR_HEIGHT - 1.0 - height) / 2.0 + 13.0
-        for i in 1..4 { click(mut scene, mut window, mut s, 380.0, top + PANEL_ROW * (i.to_f32() + 0.5), .Left) }
-        assert !s.settings.is_hidden_for_region && !s.settings.is_editor_shown && s.settings.is_copied && s.is_unsaved
+        for i in 1..5 { click(mut scene, mut window, mut s, 380.0, top + PANEL_ROW * (i.to_f32() + 0.5), .Left) }
+        assert !s.settings.is_hidden_for_region && !s.settings.is_editor_shown && s.settings.is_copied && s.settings.is_at_login && s.is_unsaved
         s.add_shot(Shot { image: sample(40, 30) })
         assert !s.is_configuring
         window.close()

@@ -1,13 +1,16 @@
 /// Snapfang captures and records the screen, marks up screenshots, and copies or saves the result.
 namespace snapfang
 
-const USAGE: str = "Usage: snapfang [region | screen | record | record-region]\nRun record again to stop recording.\n"
+const USAGE: str = "Usage: snapfang [region | screen | record | record-region | tray]\nRun record again to stop recording.\n"
 
 /// Long enough for the window to leave the screen before it is captured.
 const HIDE_DELAY_MS: i64 = 250
 
 /// How long a handle of the trim rests before its frame is read.
 const FRAME_DELAY_MS: u64 = 120
+
+/// How long the tray may take to load after the user signed in.
+const TRAY_DELAY_MS: u64 = 10000
 
 fn parse_mode(name: str) -> Option<Mode> {
     for mode in MODES {
@@ -268,11 +271,12 @@ fn upload_pictures(mut window: ui.Window, mut s: State) needs { ui.WindowHost } 
     s.picture = picture
 }
 
-fn run(start: Request)
-    needs { TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WaylandHost, ui.WindowHost }
+/// Runs until the user quits. Without a `start`, only the tray shows.
+fn run(start: Option<Request>)
+    needs { TraySys, std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WaylandHost, ui.WindowHost }
 {
-    let s = State { is_visible: start is .Show, settings: load_settings() }
-    if !s.is_visible { s.request = .Some(start) }
+    let s = State { is_visible: start is .Some(.Show), settings: load_settings() }
+    if !s.is_visible { s.request = start }
     let window = ui.Window.open(1080.0, 740.0, "Snapfang", .Dark, .Standard {
         start_hidden: !s.is_visible, unified_toolbar: std.os.target() is .MacOs, min_w_pt: 760.0, min_h_pt: 440.0,
     })
@@ -282,6 +286,15 @@ fn run(start: Request)
     show_in_tray(.None)
     bind_keys(mut window, mut s)
     let scene = ui.Scene.new<Msg>(1080.0, 740.0)
+    if start is .None {
+        let waited = std.time.Timer.start()
+        while !has_tray() && s.request is .None && waited.elapsed_ms() < TRAY_DELAY_MS {
+            if !step(mut window, mut scene, mut s) { return }
+        }
+        // Without a tray, nothing else would lead to the window.
+        if has_tray() { retreat(mut window, mut s) } else if s.request is .None { show(mut window, mut s) }
+    }
+    let is_at_login = s.settings.is_at_login
     let (held, still) = (0.0f32, std.time.Timer.start())
     loop {
         if s.is_frame_stale && s.clip() is .Some(clip) {
@@ -293,7 +306,18 @@ fn run(start: Request)
         if s.is_unsaved {
             s.is_unsaved = false
             bind_keys(mut window, mut s)
-            try { save_settings(s.settings)? } catch {
+            try {
+                if s.settings.is_at_login != is_at_login {
+                    let is_wanted = s.settings.is_at_login
+                    // The switch goes back unless this works.
+                    s.settings.is_at_login = is_at_login
+                    s.notice = ""
+                    start_at_login(is_wanted)?
+                    is_at_login = is_wanted
+                    s.settings.is_at_login = is_wanted
+                }
+                save_settings(s.settings)?
+            } catch {
                 Failed { message } => s.notice = message,
                 std.sys.IoError { path, kind, .. } => s.notice = "The settings could not be saved: $kind $path",
             }
@@ -362,16 +386,18 @@ fn run(start: Request)
 
 pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
     let args = std.os.args()
-    let start = Request.Show
-    if !args.is_empty() {
+    let start: Option<Request> = .Some(.Show)
+    if !args.is_empty() && args[0] == TRAY_COMMAND {
+        start = .None
+    } else if !args.is_empty() {
         let .Some(mode) = parse_mode(args[0]) else {
             provide { TraySys } { TraySys.open_terminal() }
             std.sys.Stdio.write_out(USAGE)?
             return
         }
-        start = .Capture(mode)
+        start = .Some(.Capture(mode))
     }
-    provide { TraySys, ui.WindowHost, ui.WaylandHost } {
+    provide { TraySys, std.os.Libc, ui.WindowHost, ui.WaylandHost } {
         if !hand_over(start) { run(start) }
     }
 }

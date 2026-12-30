@@ -22,6 +22,9 @@ pub const ACTIONS: [(str, Request); 7] = [
     ("Stop Recording", .Stop), ("Show Snapfang", .Show), ("Quit Snapfang", .Quit),
 ]
 
+/// What `TraySys.poll` returns when nothing was chosen.
+const NOTHING: i32 = -1
+
 /// Stands for a separator in a menu.
 const LINE: i32 = -1
 
@@ -54,10 +57,11 @@ fn poll_tray() -> Option<Request> needs { TraySys } {
     if code < 0 || code.to_u64() >= ACTIONS.len() { .None } else { .Some(ACTIONS[code.to_u64()].1) }
 }
 
-/// Lets a Snapfang that already runs answer `request`. Returns whether there is one.
-fn hand_over(request: Request) -> bool needs { TraySys } {
+/// Lets a Snapfang that already runs answer `request`, if there is one to answer. Returns whether one runs.
+fn hand_over(request: Option<Request>) -> bool needs { TraySys } {
+    let .Some(asked) = request else { return TraySys.send(NOTHING) != 0 }
     for i in 0..ACTIONS.len() {
-        if ACTIONS[i].1 == request { return TraySys.send(i.to_i32()) != 0 }
+        if ACTIONS[i].1 == asked { return TraySys.send(i.to_i32()) != 0 }
     }
     false
 }
