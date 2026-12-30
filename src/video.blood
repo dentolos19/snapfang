@@ -115,7 +115,7 @@ fn open_video(path: str) -> Shot needs { TraySys, std.sys.Env, std.sys.Fs, std.s
 
 /// The command that writes `length` seconds of `path` from `start` on to `to`. Windows needs none.
 /// It encodes again, because a plain copy would keep frames from before the start inside the file.
-fn trim_command(os: std.os.Os, clip: Clip, to: str) -> Vec<str> {
+fn trim_command(os: std.os.Os, clip: Clip, encoder: str, to: str) -> Vec<str> {
     let (start, length) = (decimal(clip.start), decimal(clip.end - clip.start))
     if os is .MacOs {
         // H.264 plays in more places, but macOS halves the frame rate of large videos with it.
@@ -123,7 +123,7 @@ fn trim_command(os: std.os.Os, clip: Clip, to: str) -> Vec<str> {
         return ["/usr/bin/avconvert", "--source", clip.path.clone(), "--output", to.clone(), "--preset", preset, "--start", start, "--duration", length]
     }
     let command: Vec<str> = ["ffmpeg", "-loglevel", "error", "-ss", start, "-i", clip.path.clone(), "-t", length]
-    for part in ENCODER { command.push(part.clone()) }
+    push_ffmpeg_encoder(mut command, encoder)
     command.push(to.clone())
     move command
 }
@@ -151,7 +151,8 @@ fn trim(clip: Clip, turn: |u64| -> bool) -> str
         std.sys.Fs.rename(part, path)?
         return move path
     }
-    let child = std.sys.spawn_stdin(std.sys.argv_command(trim_command(std.os.target(), clip, part)))?
+    let encoder = available_h264_encoder()
+    let child = std.sys.spawn_stdin(std.sys.argv_command(trim_command(std.os.target(), clip, encoder, part)))?
     let is_stopped = run_beside(100, turn) { is_reading(mut child) }
     if is_stopped {
         child.abort()

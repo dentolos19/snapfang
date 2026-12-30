@@ -9,9 +9,32 @@ kill -INT "$recorder" 2> /dev/null
 wait "$recorder""#
 
 /// Quality 18 is where H.264 stops looking different from the screen.
-const ENCODER: [str; 8] = ["-c:v", "libx264", "-crf", "18", "-preset", "veryfast", "-pix_fmt", "yuv420p"]
+const ENCODER_X264: [str; 8] = ["-c:v", "libx264", "-crf", "18", "-preset", "veryfast", "-pix_fmt", "yuv420p"]
+/// Fedora's `ffmpeg-free` leaves out `libx264` and ships `libopenh264` instead.
+const ENCODER_OPENH264: [str; 6] = ["-c:v", "libopenh264", "-b:v", "8M", "-pix_fmt", "yuv420p"]
 
 const EVEN_SIZE: str = "crop=trunc(iw/2)*2:trunc(ih/2)*2"
+
+/// The H.264 encoder to ask FFmpeg or `wf-recorder` for, picked from `ffmpeg -encoders`.
+fn pick_h264_encoder(encoders: str) -> str {
+    if encoders.contains("libx264") { "libx264" } else if encoders.contains("libopenh264") { "libopenh264" } else { "libx264" }
+}
+
+/// Checks which H.264 encoder the installed FFmpeg has, preferring `libx264` and falling back to `libopenh264`.
+fn available_h264_encoder() -> str needs { std.sys.Process } {
+    if !(std.os.target() is .Linux) { return "libx264" }
+    let command = std.sys.argv_command(["ffmpeg", "-hide_banner", "-encoders"])
+    command.stdout = .Capture
+    try { pick_h264_encoder(std.sys.Process.run_status(command)?.stdout) } catch { std.sys.IoError { .. } => "libx264" }
+}
+
+fn push_ffmpeg_encoder(mut command: Vec<str>, encoder: str) {
+    if encoder == "libopenh264" {
+        for part in ENCODER_OPENH264 { command.push(part.clone()) }
+    } else {
+        for part in ENCODER_X264 { command.push(part.clone()) }
+    }
+}
 
 /// Which part of the screen to record. None is all of it.
 /// Windows and X11 count in pixels, macOS and Wayland in points. macOS and Windows also count from the main display,
@@ -24,8 +47,8 @@ fn record_area(os: std.os.Os, is_wayland: bool, whole: ui.Rect, part: Option<Sel
     .Some(ui.Rect.new((whole.x + area.x).floor(), (whole.y + area.y).floor(), w, h))
 }
 
-/// The command that records to `path` until `q` is written to it. `tool` is only read on Linux, and Windows needs none.
-pub fn record_command(os: std.os.Os, tool: str, area: Option<ui.Rect>, path: str) -> Vec<str> {
+/// The command that records to `path` until `q` is written to it. `tool` and `encoder` are only read on Linux, and Windows needs none.
+pub fn record_command(os: std.os.Os, tool: str, encoder: str, area: Option<ui.Rect>, path: str) -> Vec<str> {
     let at = area ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
     let (x, y, w, h) = (at.x.to_i64(), at.y.to_i64(), at.w.to_i64(), at.h.to_i64())
     let is_part = area is .Some(_)
@@ -39,10 +62,14 @@ pub fn record_command(os: std.os.Os, tool: str, area: Option<ui.Rect>, path: str
             }
             // -D records still screens too. Without it a video in which nothing moves has no frames.
             "wf-recorder" => {
-                let grab: Vec<str> = [
-                    "wf-recorder", "-D", "-r", "60", "-c", "libx264", "-p", "crf=18", "-p", "preset=veryfast",
-                    "-x", "yuv420p", "-F", EVEN_SIZE,
-                ]
+                let grab: Vec<str> = if encoder == "libopenh264" {
+                    ["wf-recorder", "-D", "-r", "60", "-c", "libopenh264", "-x", "yuv420p", "-F", EVEN_SIZE]
+                } else {
+                    [
+                        "wf-recorder", "-D", "-r", "60", "-c", "libx264", "-p", "crf=18", "-p", "preset=veryfast",
+                        "-x", "yuv420p", "-F", EVEN_SIZE,
+                    ]
+                }
                 if is_part { for part in ["-g", "$x,$y ${w}x$h"] { grab.push(part.clone()) } }
                 grab.push("-f")
                 move grab
@@ -57,7 +84,7 @@ pub fn record_command(os: std.os.Os, tool: str, area: Option<ui.Rect>, path: str
             }
         }
     }
-    if recorder[0] == "ffmpeg" { for part in ENCODER { recorder.push(part.clone()) } }
+    if recorder[0] == "ffmpeg" { push_ffmpeg_encoder(mut recorder, encoder) }
     recorder.push(path.clone())
     let command: Vec<str> = ["/bin/sh", "-c", RECORD_SCRIPT, "sh"]
     for part in recorder { command.push(part.clone()) }
@@ -126,7 +153,9 @@ pub fn record(area: Option<ui.Rect>, turn: |u64| -> bool) -> str
         finish_job("recording")?
         return move path
     }
-    let command = std.sys.argv_command(record_command(std.os.target(), recorder()?, area, path))
+    let tool = recorder()?
+    let encoder = if tool == "ffmpeg" || tool == "wf-recorder" { available_h264_encoder() } else { "libx264" }
+    let command = std.sys.argv_command(record_command(std.os.target(), tool, encoder, area, path))
     let child = std.sys.spawn_stdin(command)?
     let is_running = run_beside(1000, turn) { is_reading(mut child) }
     // A recorder that already ended has nothing left to stop.

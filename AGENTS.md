@@ -15,7 +15,7 @@ Snapfang is a desktop app for screenshots, annotation, and screen recording on m
 - Keep the interface the same on every system. Put differences in `capture_command`, `record_command`, `open_overlay`, `open_controls`, and `native`. See [0002](docs/decisions/0002-one-interface.md).
 - Use `native` only for what Blood cannot do, and decide what happens in `src/tray.blood`. See [0004](docs/decisions/0004-tray-and-controls.md).
 - Never test with the user's own screen, clipboard, or Pictures folder. Set `HOME` to a temporary folder, and delete what you record. Quit a running Snapfang first, because a second one only hands its command over.
-- Stop a recorder by writing `q` to it. Killing FFmpeg on Windows leaves a video that cannot be played. See [0003](docs/decisions/0003-recording.md).
+- Stop a process recorder by writing `q` to it, and finish Windows Media Foundation jobs through `TraySys.job_stop()` so the file is finalized. See [0003](docs/decisions/0003-recording.md) and [0016](docs/decisions/0016-windows-media-foundation.md).
 - Draw redactions as solid black. Blurred or pixelated text can be recovered.
 
 ## Documentation

@@ -48,7 +48,7 @@ test "every system's commands end in the file" {
         for tool in ["gpu-screen-recorder", "wf-recorder", "ffmpeg"] {
             for area in [Option<ui.Rect>.None, .Some(ui.Rect.new(8.0, 6.0, 20.0, 10.0))] {
                 if os is .Windows { continue }
-                let argv = record_command(os, tool, area, "/tmp/video.mp4")
+                let argv = record_command(os, tool, "libx264", area, "/tmp/video.mp4")
                 assert argv[argv.len() - 1] == "/tmp/video.mp4"
                 // An option without its value would swallow the path.
                 assert os is .MacOs || !argv[argv.len() - 2].starts_with("-") || argv[argv.len() - 2] == "-o" || argv[argv.len() - 2] == "-f"
@@ -326,7 +326,7 @@ test "the video commands end in the file, and FFmpeg's length is read" {
     for os in [std.os.Os.MacOs, std.os.Os.Linux] {
         let peeked = peek_command(os, clip.path, 1.5, "/tmp/frame.png")
         assert peeked[peeked.len() - 1] == "/tmp/frame.png"
-        let argv = trim_command(os, clip, "/tmp/out.mp4")
+        let argv = trim_command(os, clip, "libx264", "/tmp/out.mp4")
         assert argv.contains("/tmp/in.mp4") && argv.contains("/tmp/out.mp4") && argv.contains("1.500") && argv.contains("2.500")
         // A copy would leave what was cut inside the file.
         assert !argv.contains("copy") && !argv.contains("PresetPassthrough")
@@ -334,6 +334,14 @@ test "the video commands end in the file, and FFmpeg's length is read" {
         let playing = play_command(clip, 2.0, 640u32, 360u32)
         assert playing.contains("2.000") && playing[8] == "2.000" && playing[10] == "fps=30,scale=640:360"
     }
+    assert pick_h264_encoder(" V..... libx264  libopenh264") == "libx264"
+    assert pick_h264_encoder(" V..... libopenh264") == "libopenh264"
+    let fedora_rec = record_command(.Linux, "ffmpeg", "libopenh264", .None, "/tmp/video.mp4")
+    assert fedora_rec.contains("libopenh264") && !fedora_rec.contains("-crf")
+    let fedora_wf = record_command(.Linux, "wf-recorder", "libopenh264", .None, "/tmp/video.mp4")
+    assert fedora_wf.contains("libopenh264") && !fedora_wf.contains("crf=18")
+    let fedora_trim = trim_command(.Linux, clip, "libopenh264", "/tmp/out.mp4")
+    assert fedora_trim.contains("libopenh264") && !fedora_trim.contains("-crf")
     assert printed_length("  Duration: 01:02:03.50, start: 0.0") is .Some(seconds) && seconds == 3723.5
     assert printed_length("  Duration: N/A, start") is .None && printed_length("") is .None
 }

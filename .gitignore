@@ -9,6 +9,7 @@
 .blood/
 .env*
 .tmp/
+/dist/
 /snapfang
 Desktop.ini
 Thumbs.db
