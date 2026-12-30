@@ -63,13 +63,15 @@ fn mac_list(area: ui.Rect) -> str {
 
 /// The display to capture. Only macOS has to be told, the other systems' tools find it themselves.
 pub fn display_area(display: Option<ui.DisplayMetrics>) -> ui.Rect
-    needs { std.sys.Process }
+    needs { TraySys, std.sys.Process }
     fails { Failed, std.sys.IoError }
 {
     if !(std.os.target() is .MacOs) { return ui.Rect.new(0.0, 0.0, 0.0, 0.0) }
     let .Some(at) = display else { fail Failed { message: "No display was found." } }
     let frame = at.frame_rect()
     if at.is_primary() { return mac_area(frame, frame.h) }
+    let native_height = TraySys.main_display_height()
+    if native_height > 0.0 { return mac_area(frame, native_height) }
     let script = r#"ObjC.import("AppKit"); $.NSScreen.screens.js[0].frame.size.height"#
     let command = std.sys.argv_command(["/usr/bin/osascript", "-l", "JavaScript", "-e", script])
     // Dropped otherwise.
@@ -79,18 +81,6 @@ pub fn display_area(display: Option<ui.DisplayMetrics>) -> ui.Rect
         std.Malformed => fail Failed { message: "The main display could not be measured. ${output.stderr.trim()}" }
     }
     mac_area(frame, main_height.to_f32())
-}
-
-/// `display_area` without the process that measures the main display, wherever `native` can tell its height.
-pub fn display_area_fast(display: Option<ui.DisplayMetrics>) -> ui.Rect
-    needs { TraySys, std.sys.Process }
-    fails { Failed, std.sys.IoError }
-{
-    if display is .Some(at) && !at.is_primary() {
-        let main_height = TraySys.main_display_height()
-        if main_height > 0.0 { return mac_area(at.frame_rect(), main_height) }
-    }
-    display_area(display)?
 }
 
 /// The first of `tools` that is installed.
@@ -103,11 +93,11 @@ fn first_installed(tools: [str], purpose: str) -> str needs { std.sys.Env, std.s
     fail Failed { message: "Install $names to $purpose." }
 }
 
-/// Whether `capture_display` can leave Snapfang's own windows out, so that they do not have to be hidden first.
+/// Whether `capture` can leave Snapfang's own windows out, so that they do not have to be hidden first.
 pub fn capture_excludes_self(os: std.os.Os) -> bool { os is .MacOs }
 
-/// `capture` without a process or a file, wherever `native` can do it.
-pub fn capture_display(area: ui.Rect, exclude_self: bool) -> image.Image
+/// Captures the display the pointer is on, at its full resolution.
+pub fn capture(area: ui.Rect, exclude_self: bool) -> image.Image
     needs { TraySys, std.sys.Env, std.sys.Fs, std.sys.Process }
     fails { Failed, image.Error, std.sys.IoError }
 {
@@ -115,20 +105,20 @@ pub fn capture_display(area: ui.Rect, exclude_self: bool) -> image.Image
     let state = TraySys.capture_take(
         area.x.to_i32(), area.y.to_i32(), area.w.to_i32(), area.h.to_i32(), if exclude_self { 1 } else { 0 }, mut w, mut h,
     )
-    if state == 0 { return capture(area)? }
+    if state == 1 {
+        if w <= 0 || h <= 0 {
+            let empty: Vec<u8> = []
+            let into = empty.slice_mut(0, 0)
+            let _ = TraySys.capture_copy(mut into)
+            fail Failed { message: "The screenshot failed." }
+        }
+        let size = w.to_u64() * h.to_u64() * 4
+        let pixels: Vec<u8> = Vec.filled(size, 0u8)
+        let is_copied = { let into = pixels.slice_mut(0, size); TraySys.capture_copy(mut into) != 0 }
+        if !is_copied { fail Failed { message: "The screenshot failed." } }
+        return image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels }
+    }
     if state < 0 { fail Failed { message: "The screenshot failed." } }
-    let size = w.to_u64() * h.to_u64() * 4
-    let pixels: Vec<u8> = Vec.filled(size, 0u8)
-    let is_copied = { let into = pixels.slice_mut(0, size); TraySys.capture_copy(mut into) != 0 }
-    if !is_copied { fail Failed { message: "The screenshot failed." } }
-    image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels }
-}
-
-/// Captures the display the pointer is on, at its full resolution.
-pub fn capture(area: ui.Rect) -> image.Image
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process }
-    fails { Failed, image.Error, std.sys.IoError }
-{
     // A screenshot can hold anything, so it only ever sits in a folder no other user can open.
     let dir = std.r#test.TempDir.with_prefix("snapfang")?
     defer dir.close_quiet()

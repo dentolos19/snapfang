@@ -6,6 +6,9 @@ const USAGE: str = "Usage: snapfang [region | screen | record | record-region | 
 /// Long enough for the window to leave the screen before it is captured.
 const HIDE_DELAY_MS: i64 = 250
 
+/// One frame for a window that stays open to finish redrawing without a menu or button before it is captured.
+const REDRAW_DELAY_MS: i64 = 20
+
 /// How long a handle of the trim rests before its frame is read.
 const FRAME_DELAY_MS: u64 = 120
 
@@ -13,7 +16,7 @@ const FRAME_DELAY_MS: u64 = 120
 const TRAY_DELAY_MS: u64 = 10000
 
 /// Whether a window that was just hidden could still end up in what is captured next, or in the recording that starts next.
-fn needs_hide_wait(_is_recording: bool) -> bool { true }
+fn needs_hide_wait(is_recording: bool) -> bool { is_recording || !capture_excludes_self(std.os.target()) }
 
 fn parse_mode(name: str) -> Option<Mode> {
     for mode in MODES {
@@ -107,11 +110,11 @@ fn step_within(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, wa
 
 /// Captures the display and, unless all of it is wanted, lets the user choose a part.
 /// Returns the part when it is one to record.
-fn capture_shot(mut s: State, mode: Mode, display: Option<ui.DisplayMetrics>) -> Option<Selection>
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost }
+fn capture_shot(mut s: State, mode: Mode, display: Option<ui.DisplayMetrics>, exclude_self: bool) -> Option<Selection>
+    needs { TraySys, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost }
 {
     try {
-        let img = capture(display_area(display)?)?
+        let img = capture(display_area(display)?, exclude_self)?
         if mode is .Screen { s.add_shot(Shot { image: move img }); return .None }
         let .Some(part) = pick(img, display, mode is .RecordRegion) else { return .None }
         if mode is .RecordRegion { return .Some(part) }
@@ -421,12 +424,13 @@ fn run(start: Option<Request>)
                     // Draws the window without the button or menu that was just clicked.
                     if !step_within(mut window, mut scene, mut s, 0) { return }
                     s.request = .None
+                    std.time.sleep(std.time.millis(REDRAW_DELAY_MS))
                 } else if s.is_visible {
                     window.set_visible(false)
                     if needs_hide_wait(mode is .Record) { std.time.sleep(std.time.millis(HIDE_DELAY_MS)) }
                 }
                 let seq = s.shot_seq
-                let part: Option<Selection> = if mode is .Record { .None } else { capture_shot(mut s, mode, display) }
+                let part: Option<Selection> = if mode is .Record { .None } else { capture_shot(mut s, mode, display, !is_left_open) }
                 // The picker has to be gone as well before a part is recorded.
                 if part is .Some(_) {
                     window.set_visible(false)

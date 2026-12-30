@@ -1,6 +1,6 @@
 # 0001. Blood With System Capture Tools
 
-- Status: Accepted
+- Status: Accepted, with macOS and Windows screenshots superseded by 0015
 - Date: 2026-12-29
 
 ## Context

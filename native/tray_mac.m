@@ -214,6 +214,11 @@ int32_t snapfang_capture_take(int32_t x, int32_t y, int32_t w, int32_t h, int32_
             captured_image = (CGImageRef)CFBridgingRetain(picture);
             *out_w = (int32_t)CGImageGetWidth(captured_image);
             *out_h = (int32_t)CGImageGetHeight(captured_image);
+            if (*out_w <= 0 || *out_h <= 0) {
+                CGImageRelease(captured_image);
+                captured_image = NULL;
+                return -1;
+            }
             return 1;
         }
     }

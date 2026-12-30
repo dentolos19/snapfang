@@ -66,7 +66,7 @@ test "a display is measured from the top of the main one on macOS" {
 
 test "a second display is placed by the height of the main one, not its own" {
     if !(std.os.target() is .MacOs) { return }
-    provide { std.sys.Host } {
+    provide { std.sys.Host, TraySys } {
         let second = ui.DisplayMetrics {
             frame: std.simd.f32x4.from_array([100.0, 5000.0, 800.0, 300.0]), visible: std.simd.f32x4.splat(0.0), safe_insets: std.simd.f32x4.splat(0.0),
             aux_top_left_w: 0.0, aux_top_right_w: 0.0, scale: 1.0, flags: 0u32,
@@ -737,4 +737,35 @@ test "a deleted shot whose file is already gone leaves the filmstrip" {
         delete_shot(mut s)
         assert s.shots.is_empty() && s.notice.contains("Moved to")
     }
+}
+
+test "shot_seq still counts a new capture when the filmstrip is full" {
+    let s = State {}
+    for i in 0..MAX_SHOTS { s.add_shot(Shot { image: sample(10 + i, 10) }) }
+    let seq = s.shot_seq
+    s.add_shot(Shot { image: sample(30, 10) })
+    assert s.shots.len() == MAX_SHOTS && s.shot_seq == seq + 1 && s.is_stale
+}
+
+test "a shot keeps its small copy across Undo and uploads it when the window opens" {
+    provide { ui.WindowHost } {
+        let s = State { is_visible: false }
+        s.add_shot(Shot { image: sample(400, 300) })
+        assert s.shots[0].ensure_thumb() is .Some(small) && small.w <= (THUMB_WIDTH * 2.0).to_u32()
+        assert s.shots[0].thumb_image is .Some(_)
+        s.delete_shot()
+        s.undo()
+        assert s.shots[0].thumb_image is .Some(_) && s.shots[0].thumb.is_none()
+        let window = ui.Window.open(1080.0, 740.0, "", .Dark, ui.SurfaceMode.Headless {})
+        let scene = ui.Scene.new<Msg>(1080.0, 740.0)
+        show(mut window, mut scene, mut s)
+        assert s.is_visible && !s.is_stale && !s.picture.is_none() && !s.shots[0].thumb.is_none()
+        window.close()
+    }
+}
+
+test "only macOS skips hiding for stills, and every system waits before recording" {
+    assert capture_excludes_self(.MacOs) && !capture_excludes_self(.Windows) && !capture_excludes_self(.Linux)
+    assert needs_hide_wait(true)
+    assert needs_hide_wait(false) == !(std.os.target() is .MacOs)
 }
