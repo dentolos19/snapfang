@@ -33,7 +33,7 @@ jobs:
 
       - name: Setup Packaging Tools
         if: runner.os == 'Linux'
-        run: sudo apt-get install --yes --no-install-recommends makepkg pacman-package-manager rpm
+        run: sudo apt-get install --yes --no-install-recommends libarchive-tools makepkg pacman-package-manager rpm
 
       - name: Build App
         shell: bash
