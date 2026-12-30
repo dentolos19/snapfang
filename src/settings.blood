@@ -24,6 +24,9 @@ struct Settings {
     has_system_keys: bool = false
     /// What the keys of GNOME were before Snapfang took them, in the order of `GNOME_KEYS`.
     gnome_keys: Vec<str> = []
+    /// The same for KDE, in the order of `KDE_KEYS`. Apart from GNOME, because one computer can have both.
+    has_kde_keys: bool = false
+    kde_keys: Vec<str> = []
     /// Whether Snapfang asks the desktop for keys where only that can give them. Off once the user refused.
     has_desktop_keys: bool = true
     /// Whether the desktop has allowed screenshots, where it has to be asked.
@@ -69,13 +72,37 @@ fn Settings.locked_keys(settings: Settings, os: std.os.Os, mode: Mode) -> Option
     .None
 }
 
+/// Whether the switch for the keys of this system is on.
+fn State.has_taken_keys(s: State) -> bool { if s.is_on_kde { s.settings.has_kde_keys } else { s.settings.has_system_keys } }
+
+fn State.switch_keys(mut s: State, is_on: bool) { if s.is_on_kde { s.settings.has_kde_keys = is_on } else { s.settings.has_system_keys = is_on } }
+
+/// The key of the desktop that starts `mode` while Snapfang has it, or nothing.
+fn State.taken_caps(s: State, mode: Mode) -> Vec<str> {
+    if !s.has_taken_keys() { return [] }
+    if s.is_on_gnome {
+        for i in 0..std.num.min(GNOME_KEYS.len(), s.settings.gnome_keys.len()) {
+            let keys = listed(s.settings.gnome_keys[i])
+            if GNOME_KEYS[i].1 == mode && !keys.is_empty() { return trigger_caps(keys[0]) }
+        }
+    }
+    let shortest: Vec<str> = []
+    if s.is_on_kde {
+        for key in kde_keys_for(s.settings.kde_keys, mode) {
+            let caps = kde_caps(key)
+            if shortest.is_empty() || caps.len() < shortest.len() { shortest = move caps }
+        }
+    }
+    move shortest
+}
+
 /// Whether a key of the system stands in for the user's own.
 fn State.is_locked(s: State, mode: Mode) -> bool {
-    s.settings.locked_keys(std.os.target(), mode) is .Some(_) || !s.gnome_caps(mode).is_empty()
+    s.settings.locked_keys(std.os.target(), mode) is .Some(_) || !s.taken_caps(mode).is_empty()
 }
 
 /// Whether a key starts `mode` from any app.
-fn State.has_key(s: State, mode: Mode) -> bool { s.hotkeys.contains(mode) || !s.gnome_caps(mode).is_empty() }
+fn State.has_key(s: State, mode: Mode) -> bool { s.hotkeys.contains(mode) || !s.taken_caps(mode).is_empty() }
 
 /// The keys that start one of `MODES` right now.
 fn Settings.keys_for(settings: Settings, os: std.os.Os, i: u64) -> Shortcut {
@@ -194,7 +221,9 @@ fn settings_panel(s: State, mut v: ui.View<Msg>) {
             if !system_keys(std.os.target()).is_empty() {
                 toggle(mut v, "Take over Cmd + Shift + 3, 4, and 5 from macOS", s.settings.has_system_keys, .Flip(.SystemKeys))
             } else if s.is_on_gnome {
-                toggle(mut v, "Take over GNOME's own screenshot keys", s.settings.has_system_keys, .Flip(.SystemKeys))
+                toggle(mut v, "Take over GNOME's own screenshot keys", s.has_taken_keys(), .Flip(.SystemKeys))
+            } else if s.is_on_kde {
+                toggle(mut v, "Take over KDE's own screenshot keys", s.has_taken_keys(), .Flip(.SystemKeys))
             }
             v.rect("line", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(HAIRLINE)) }), h: .Fixed { pt: 1.0 } })
             v.row("keys", ui.Box { h: .Fixed { pt: PANEL_ROW }, align: .Center }) { mut v =>

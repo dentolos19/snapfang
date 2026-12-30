@@ -43,15 +43,16 @@ On macOS, Snapfang can also take over the screenshot keys of the system. Turn th
 | `Cmd + Shift + 4` | Capture Region |
 | `Cmd + Shift + 5` | Record Region  |
 
-On GNOME, the same switch hands GNOME's own screenshot keys to Snapfang, whichever they are:
+On GNOME and KDE Plasma, the same switch hands the desktop's own screenshot keys to Snapfang, whichever they are:
 
-| Key in GNOME                      | Action         |
-| --------------------------------- | -------------- |
-| Take a screenshot interactively   | Capture Region |
-| Take a screenshot                 | Capture Screen |
-| Record a screencast interactively | Record Region  |
+| Key in GNOME                      | Key in KDE Plasma (Spectacle)             | Action         |
+| --------------------------------- | ----------------------------------------- | -------------- |
+| Take a screenshot interactively   | Launch or Capture Rectangular Region      | Capture Region |
+| Take a screenshot                 | Capture Entire Desktop or Current Monitor | Capture Screen |
+| Record a screencast interactively | Start/Stop Region Recording               | Record Region  |
+| None                              | Start/Stop Screen Recording               | Record Screen  |
 
-The settings show them with a lock in place of your own keys, which keep working too. The keys of GNOME also start Snapfang when it is closed, so they stay until you turn the switch off, and then go back to what they were. Turn it off before you remove Snapfang, and off and on again after you move it. The key for a screenshot of a window stays with GNOME.
+The settings show them with a lock in place of your own keys, which keep working too. The keys of the desktop also start Snapfang when it is closed, so they stay until you turn the switch off, and then go back to what they were. Turn it off before you remove Snapfang, and off and on again after you move it. The keys for a window stay with the desktop.
 
 While you take a page, scroll by less than the height of the area at a time. When Snapfang loses its place, it asks you to scroll back a little. **Auto** scrolls for you and stops at the end of the page. On macOS, first turn on Snapfang in System Settings under Privacy & Security > Accessibility. On Linux, it needs X11 and `xdotool`. Without **Auto**, Scroll needs nothing more than a screenshot does.
 

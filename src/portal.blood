@@ -82,7 +82,7 @@ fn State.hear_desktop(mut s: State, answer: i32, text: str) {
 
 /// What to press for one of `MODES`.
 fn State.caps_for(s: State, i: u64) -> Vec<str> {
-    let taken = s.gnome_caps(MODES[i])
+    let taken = s.taken_caps(MODES[i])
     if !taken.is_empty() { return move taken }
     for (mode, caps) in s.desktop_keys { if mode == MODES[i] { return caps.clone() } }
     s.settings.keys_for(std.os.target(), i).caps(std.os.target())

@@ -109,6 +109,8 @@ pub struct State {
     hotkeys: Vec<Mode> = []
     /// Whether GNOME has screenshot keys that Snapfang can take over.
     is_on_gnome: bool = false
+    /// The same for KDE Plasma.
+    is_on_kde: bool = false
     /// Whether the desktop can give keys instead, and the ones it gave.
     can_ask_keys: bool = false
     desktop_keys: Vec<(Mode, Vec<str>)> = []
@@ -468,7 +470,7 @@ pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
                 .ShowPopup => s.settings.is_popup_shown = !s.settings.is_popup_shown
                 .AtLogin => s.settings.is_at_login = !s.settings.is_at_login
                 .SystemKeys => {
-                    s.settings.has_system_keys = !s.settings.has_system_keys
+                    s.switch_keys(!s.has_taken_keys())
                     // The keys that were being changed may be locked now.
                     s.learning = .None
                 }

@@ -38,11 +38,15 @@ fn login_entry(os: std.os.Os, program: str) -> str {
 
             """
     }
+    "[Desktop Entry]\nType=Application\nName=Snapfang\nExec=${entry_path(program)} $TRAY_COMMAND\n"
+}
+
+/// A path as the commands in desktop files have it.
+fn entry_path(program: str) -> str {
     let path = program.clone()
     // Once for the quotes around the path, and once more for the file.
     for mark in ["\\", "\"", "`", "$$"] { path = path.replace(mark, "\\$mark") }
-    path = path.replace("\\", "\\\\").replace("%", "%%")
-    "[Desktop Entry]\nType=Application\nName=Snapfang\nExec=\"$path\" $TRAY_COMMAND\n"
+    "\"${path.replace("\\", "\\\\").replace("%", "%%")}\""
 }
 
 /// Where this Snapfang is.

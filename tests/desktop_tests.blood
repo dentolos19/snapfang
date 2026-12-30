@@ -96,18 +96,18 @@ test "the keys of GNOME are read and written as gsettings does" {
     assert quoted_text(mode_command("/home/o'neil/snapfang", .RecordRegion)) == "\"'/home/o'\\\\''neil/snapfang' record-region\""
 }
 
-test "only GNOME offers the switch for its keys" {
+test "only GNOME and KDE offer the switch for their keys" {
     provide { ui.WindowHost } {
-        for is_on_gnome in [true, false] {
+        for (is_on_gnome, is_on_kde) in [(true, false), (false, true), (false, false)] {
             if !(std.os.target() is .Linux) { return }
-            let s = State { is_on_gnome, is_configuring: true }
+            let s = State { is_on_gnome, is_on_kde, is_configuring: true }
             let window = ui.Window.open(1080.0, 740.0, "", .Dark, ui.SurfaceMode.Headless {})
             let scene = ui.Scene.new<Msg>(1080.0, 740.0)
             frame(mut scene, mut window, s)
             // The fourth row of eleven, and the line above the keys where there are only ten.
             let top = BAR_HEIGHT + 1.0 + (740.0 - BAR_HEIGHT - 1.0 - PANEL_ROW * 11.0 - 27.0) / 2.0 + 13.0
             click(mut scene, mut window, mut s, 760.0, top + PANEL_ROW * 4.5, .Left)
-            assert s.settings.has_system_keys == is_on_gnome
+            assert s.settings.has_system_keys == is_on_gnome && s.settings.has_kde_keys == is_on_kde
             window.close()
         }
     }
@@ -125,6 +125,31 @@ test "the keys taken from GNOME show in place of the user's own" {
     // Another desktop on the same computer reads the same settings.
     s.is_on_gnome = false
     assert s.caps_for(0) == ["Ctrl", "Shift", "1"] && !s.is_locked(.Region)
+}
+
+test "the keys of KDE are read from what its service says" {
+    assert kde_keys("a(ai) 2 4 16777225 0 0 0 4 301989971 0 0 0") == ["4 16777225 0 0 0", "4 301989971 0 0 0"]
+    assert kde_keys("a(ai) 0").is_empty() && kde_keys("").is_empty() && kde_keys("a(ai) 1 4 16777225").is_empty()
+    assert kde_caps("4 16777225 0 0 0") == ["Print"] && kde_caps("4 301989971 0 0 0") == ["Shift", "Super", "S"]
+    assert kde_caps("4 83886132 0 0 0") == ["Ctrl", "F5"] && kde_caps("4 16777471 0 0 0") == ["Special Key"] && kde_caps("") == ["Special Key"]
+}
+
+test "the file for KDE starts this Snapfang" {
+    let text = kde_entry("/home/o'neil/my \"apps\"/snapfang")
+    assert text.contains("\nActions=region;screen;record-region;record;\n")
+    assert text.contains("[Desktop Action record-region]\nName=Record Region\nExec=\"/home/o'neil/my \\\\\"apps\\\\\"/snapfang\" record-region\n")
+}
+
+test "the keys taken from KDE show in place of the user's own" {
+    let s = State { is_on_kde: true, desktop_keys: [(.Region, ["Ctrl", "Alt", "1"]), (.Screen, ["Ctrl", "Alt", "2"])] }
+    s.settings.kde_keys = ["a(ai) 2 4 301989971 0 0 0 4 16777225 0 0 0", "a(ai) 1 4 318767113 0 0 0", "a(ai) 0", "a(ai) 0", "a(ai) 1 4 268435538 0 0 0", "a(ai) 0"]
+    // The switch of GNOME says nothing about KDE.
+    s.settings.has_system_keys = true
+    assert s.caps_for(0) == ["Ctrl", "Alt", "1"] && !s.is_locked(.Region)
+    s.settings.has_kde_keys = true
+    assert s.caps_for(0) == ["Print"] && s.is_locked(.Region) && kde_keys_for(s.settings.kde_keys, .Region).len() == 3
+    assert s.caps_for(1) == ["Ctrl", "Alt", "2"] && !s.is_locked(.Screen)
+    assert s.has_key(.RecordRegion) && s.caps_for(3) == ["Super", "R"]
 }
 
 fn part_of(picture_w: f32, x: f32, y: f32, w: f32, h: f32) -> Selection {
