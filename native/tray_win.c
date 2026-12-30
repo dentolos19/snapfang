@@ -127,16 +127,31 @@ int32_t snapfang_tray_poll(void) {
     return code;
 }
 
+// Asks for the same device as FFmpeg. Virtual machines and remote sessions can have one that knows nothing about video,
+// and FFmpeg refuses that one as well.
+static bool can_ddagrab(void) {
+    ID3D11Device *device;
+    ID3D11DeviceContext *context;
+    IUnknown *video;
+    if (FAILED(D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, NULL, 0,
+                                 D3D11_SDK_VERSION, &device, NULL, &context))) return false;
+    bool can = SUCCEEDED(ID3D11Device_QueryInterface(device, &IID_ID3D11VideoDevice, (void **)&video));
+    if (can) {
+        IUnknown_Release(video);
+        can = SUCCEEDED(ID3D11DeviceContext_QueryInterface(context, &IID_ID3D11VideoContext, (void **)&video));
+        if (can) IUnknown_Release(video);
+    }
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return can;
+}
+
 int32_t snapfang_output_at(int32_t x, int32_t y) {
     IDXGIFactory1 *factory;
     IDXGIAdapter *adapter;
     IDXGIOutput *output;
-    ID3D11Device *device;
     int32_t found = -1;
-    // FFmpeg asks for the same device. Virtual machines and remote sessions often have none.
-    if (FAILED(D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, NULL, 0,
-                                 D3D11_SDK_VERSION, &device, NULL, NULL))) return -1;
-    ID3D11Device_Release(device);
+    if (!can_ddagrab()) return -1;
     if (FAILED(CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&factory))) return -1;
     // FFmpeg records with the first graphics card, so only its displays count.
     if (SUCCEEDED(IDXGIFactory1_EnumAdapters(factory, 0, &adapter))) {
