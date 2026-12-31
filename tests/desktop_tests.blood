@@ -114,6 +114,8 @@ test "only GNOME and KDE offer the switch for their keys" {
 }
 
 test "the keys taken from GNOME show in place of the user's own" {
+    // macOS has keys of its own for these.
+    if !(std.os.target() is .Linux) { return }
     let s = State { is_on_gnome: true, hotkeys: [.Region, .Screen], desktop_keys: [(.Region, ["Ctrl", "Shift", "1"]), (.Screen, ["Ctrl", "Shift", "2"])] }
     s.settings.gnome_keys = ["['<Shift><Super>s']", "@as []", "['<Ctrl><Shift><Alt>R']"]
     assert s.caps_for(0) == ["Ctrl", "Shift", "1"] && !s.is_locked(.Region) && !s.has_key(.RecordRegion)
@@ -141,6 +143,8 @@ test "the file for KDE starts this Snapfang" {
 }
 
 test "the keys taken from KDE show in place of the user's own" {
+    // macOS has keys of its own for these.
+    if !(std.os.target() is .Linux) { return }
     let s = State { is_on_kde: true, desktop_keys: [(.Region, ["Ctrl", "Alt", "1"]), (.Screen, ["Ctrl", "Alt", "2"])] }
     s.settings.kde_keys = ["a(ai) 2 4 301989971 0 0 0 4 16777225 0 0 0", "a(ai) 1 4 318767113 0 0 0", "a(ai) 0", "a(ai) 0", "a(ai) 1 4 268435538 0 0 0", "a(ai) 0"]
     // The switch of GNOME says nothing about KDE.
