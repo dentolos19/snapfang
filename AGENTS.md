@@ -24,3 +24,6 @@ Snapfang is a desktop app for screenshots, annotation, and screen recording on m
 - [Product Specifications](PRODUCT.md)
 - [Design System](DESIGN.md)
 - [Documentation Guidelines](docs/README.md)
+- [Usage Guide](docs/guides/usage.md)
+- [Local Development](docs/guides/development.md)
+- [Releases](docs/guides/releases.md)
