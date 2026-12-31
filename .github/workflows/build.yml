@@ -1,5 +1,5 @@
 name: App Build
-run-name: App Build (${{ inputs.environment || 'preview' }})
+run-name: App Build (${{ inputs.environment || 'Preview' }})
 on:
   push:
     branches:
@@ -9,18 +9,18 @@ on:
       environment:
         description: Environment
         type: choice
-        default: preview
+        default: Preview
         options:
-          - preview
-          - production
+          - Preview
+          - Production
 permissions:
   contents: read
 concurrency:
-  group: Build-${{ inputs.environment || 'preview' }}
+  group: Build-${{ inputs.environment || 'Preview' }}
   cancel-in-progress: false
 env:
   # A push has no inputs.
-  ENVIRONMENT: ${{ inputs.environment || 'preview' }}
+  ENVIRONMENT: ${{ inputs.environment || 'Preview' }}
 jobs:
   prepare:
     name: Choose Release
@@ -39,7 +39,7 @@ jobs:
         id: release
         run: |
           tag=release/preview
-          if [ "$ENVIRONMENT" = production ]; then
+          if [ "$ENVIRONMENT" = Production ]; then
             version=$(sed -n 's/^ *version: "\(.*\)"$/\1/p' package.blood)
             tag="release/v${version:?package.blood has no version}"
             if [ "$(gh release view "$tag" --json isDraft --jq .isDraft)" = false ]; then
@@ -106,7 +106,7 @@ jobs:
 
       - name: Create Release
         run: |
-          if [ "$ENVIRONMENT" = production ]; then
+          if [ "$ENVIRONMENT" = Production ]; then
             # Building a version again keeps the notes that were already written in its draft.
             if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ]; then
               gh release edit "$TAG" --target "$GITHUB_SHA"
