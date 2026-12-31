@@ -2,11 +2,13 @@
 .DS_Store
 .blood/
 .env*
+.playwright-cli/
 .tmp/
 /dist/
 /snapfang
 Desktop.ini
 Thumbs.db
+__pycache__/
 
 !.env*.template
 !.gitkeep

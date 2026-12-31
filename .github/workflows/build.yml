@@ -118,7 +118,7 @@ jobs:
           fi
           # The first run has no release to delete.
           gh release delete "$TAG" --cleanup-tag --yes || true
-          gh release create "$TAG" dist/* --prerelease --target "$GITHUB_SHA" --title "Preview" \
+          gh release create "$TAG" dist/* --prerelease --target "$GITHUB_SHA" --title "$ENVIRONMENT" \
             --notes "Built from $GITHUB_SHA. It may be unstable, and the next preview build replaces it. See [Releases]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/main/docs/guides/releases.md) for how to install it."
         env:
           GH_REPO: ${{ github.repository }}
