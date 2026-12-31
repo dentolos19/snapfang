@@ -817,7 +817,9 @@ test "the switches change the settings, and a new shot closes them" {
         s.recording = .Some(1)
         scene.invalidate()
         frame(mut scene, mut window, s)
-        click(mut scene, mut window, mut s, 190.0, 26.0, .Left)
+        // Where it is depends on the system, because only macOS has its window buttons on the left.
+        let .Some(stop) = scene.rect_of(ui.key("window").child("root").child("bar").child("captures").child(Mode.Record.name())) else { assert false; return }
+        click(mut scene, mut window, mut s, stop.x + stop.w / 2.0, stop.y + stop.h / 2.0, .Left)
         assert s.request is .Some(.Stop)
         s.recording = .None
         s.add_shot(Shot { image: sample(40, 30) })
