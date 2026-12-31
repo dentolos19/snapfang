@@ -26,6 +26,7 @@ fn open_popup(display: Option<ui.DisplayMetrics>, mut s: State) -> Option<ui.Win
 fn draw_popup(s: State, mut v: ui.View<Msg>) {
     let .Some(shot) = s.shot() else { return }
     let is_video = shot.clip is .Some(_)
+    let done = if is_video { "Recording saved" } else if shot.files.is_empty() { "$COPIED to the clipboard" } else { "$COPIED and saved" }
     let card = v.style(ui.Style {
         bg: .Some(rgb(CHASSIS)), hover_bg: .Some(rgb(RAISED)), radius: 12.0, border_w: 1.0, border: .Some(rgb(EDGE)),
     })
@@ -40,12 +41,12 @@ fn draw_popup(s: State, mut v: ui.View<Msg>) {
             }
         }
         v.col("words", ui.Box { gap: 2.0 }) { mut v =>
-            v.text("done", if is_video { "Recording saved" } else { "Copied to the clipboard" }, v.style(text_style(13.0, ui.FACE_SEMIBOLD, INK)))
+            v.text("done", done, v.style(text_style(13.0, ui.FACE_SEMIBOLD, INK)))
             // A page that ended early leaves a notice, which the window shows once it opens from the tray.
-            let next = if is_video { "Click to trim" } else if s.notice.is_empty() || s.notice == COPIED { "Click to edit" } else { "Stopped early. Click to edit" }
+            let next = if is_video { "Click to trim" } else if s.notice.is_empty() || s.notice.starts_with(COPIED) { "Click to edit" } else { "Stopped early. Click to edit" }
             v.text("next", next, v.style(text_style(12.0, ui.FACE_REGULAR, MUTED)))
         }
     }
     v.on_click(.Ask(.Show))
-    v.describe_label(if is_video { "Recording saved. Click to trim." } else { "Copied to the clipboard. Click to edit." })
+    v.describe_label(if is_video { "$done. Click to trim." } else { "$done. Click to edit." })
 }

@@ -20,8 +20,8 @@ It is written in [Blood](https://github.com/anomalyco/blood) and uses the captur
 - **Trimming**: Cuts the start and end off a recording and keeps the original.
 - **Filmstrip**: Keeps the last eight screenshots and recordings open, so you can go back to one.
 - **Deleting**: Takes a screenshot or recording out of the app and moves its file to the Trash.
-- **Settings**: Choose your own keys, whether Snapfang takes over the screenshot keys of the system, whether the window hides while you select a region, whether a pop-up shows after a capture, and whether Snapfang starts in the tray when you sign in. After moving the app, turn that last one off and on again.
-- **Output**: Copies every screenshot to the clipboard right away, and saves to `Pictures/Snapfang`. A small pop-up opens the editor when you click it.
+- **Settings**: Choose your own keys, whether Snapfang takes over the screenshot keys of the system, whether the window hides while you select a region, whether a pop-up shows after a capture, whether every screenshot is saved, the folder for files, and whether Snapfang starts in the tray when you sign in. After moving the app, turn that last one off and on again.
+- **Output**: Copies every screenshot to the clipboard right away, and saves it when you press Save, or always if you turn that on in the settings. Recordings are always saved. Files go to `Pictures/Snapfang` or a folder you choose. A small pop-up opens the editor when you click it.
 
 ## Shortcuts
 
@@ -76,6 +76,7 @@ In the window, press `S`, `A`, `B`, `P`, `T`, `R`, or `C` for Select, Arrow, Box
 - **Linux, Clipboard**: `wl-clipboard` (Wayland) or `xclip` (X11)
 - **Linux, Scrolling by Itself**: `xdotool` (X11)
 - **Linux, Keys**: `libX11`, which every desktop with X11 has
+- **Linux, Changing the Folder**: `xdg-desktop-portal`, which most desktops have
 - **Linux, Deleting Files**: `gio`, which most desktops have
 - **Linux, Tray**: On GNOME, the AppIndicator extension
 - **Linux, Building**: Clang 19 or newer, a Vulkan driver, [`wgpu-native`](https://github.com/gfx-rs/wgpu-native) 29 in `/usr/local`, and the development packages in [`action.yml`](.github/actions/setup/action.yml). Without them the app builds but cannot open a window

@@ -81,7 +81,7 @@ fn Shot.ensure_thumb(mut shot: Shot) -> Option<view image.Image> {
 
 /// Work that needs the window or the system, which `update` cannot reach. The main loop does it.
 @derive(Copy, Eq)
-pub enum Request { Capture(Mode), Crop(ui.Rect), Copy, Save, Delete, Play, OpenOutside, Trim, Stop, Cancel, Show, Keys, Allow, Quit }
+pub enum Request { Capture(Mode), Crop(ui.Rect), Copy, Save, Delete, Play, OpenOutside, Trim, Stop, Cancel, Show, Keys, Folder, Allow, Quit }
 
 /// What was clicked with the right button. A picture comes with the mark that is there.
 @derive(Copy)
@@ -100,7 +100,7 @@ struct MenuItem {
 }
 
 @derive(Copy)
-pub enum Choice { HideForRegion, ShowPopup, AtLogin, SystemKeys }
+pub enum Choice { HideForRegion, ShowPopup, Save, AtLogin, SystemKeys }
 
 pub struct State {
     /// Whether keys can work from any app here. Without them, the user binds keys to the commands.
@@ -156,6 +156,8 @@ pub struct State {
     deleted: Option<(u64, Shot)> = .None
     menu: Option<Menu> = .None
     settings: Settings = Settings {}
+    /// The home folder of the user.
+    home: str = ""
     /// Whether the settings still have to be saved and their keys registered.
     is_unsaved: bool = false
     /// Whether the settings are open, and which of `MODES` waits for new keys.
@@ -468,6 +470,7 @@ pub fn update(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<M
             match choice {
                 .HideForRegion => s.settings.is_hidden_for_region = !s.settings.is_hidden_for_region
                 .ShowPopup => s.settings.is_popup_shown = !s.settings.is_popup_shown
+                .Save => s.settings.is_saved = !s.settings.is_saved
                 .AtLogin => s.settings.is_at_login = !s.settings.is_at_login
                 .SystemKeys => {
                     s.switch_keys(!s.has_taken_keys())
@@ -539,10 +542,13 @@ fn right_click(e: ui.InputEvent, place: Place) -> ui.Reply<Msg> {
 
 fn top_bar(s: State, mut v: ui.View<Msg>) {
     let is_busy = s.is_busy()
-    let is_away = is_busy || s.is_configuring
-    let is_off = !s.has_picture() || is_away
+    // A recording that is started from the settings still needs its Stop button.
+    let is_configuring = s.is_configuring && !is_busy
+    let is_off = !s.has_picture() || is_busy
     let is_compact = v.vp().w < COMPACT_WIDTH
-    if s.shots.is_empty() && !is_busy {
+    if is_configuring {
+        v.text("title", "Settings", v.style(text_style(13.5, ui.FACE_SEMIBOLD, INK)))
+    } else if s.shots.is_empty() && !is_busy {
         v.text("name", "Snapfang", v.style(text_style(13.5, ui.FACE_SEMIBOLD, INK)))
     } else {
         capture_buttons(s, mut v, is_compact)
@@ -566,12 +572,16 @@ fn top_bar(s: State, mut v: ui.View<Msg>) {
             v.text("size", about, v.style(text_style(12.0, ui.FACE_MEDIUM, MUTED)))
         }
     }
-    push_button(mut v, "delete", ButtonSpec { label: "Delete", icon: .Some(.Delete), is_icon_only: true, is_off: s.shots.is_empty() || is_away }, .Ask(.Delete))
-    push_button(mut v, "undo", ButtonSpec { label: "Undo", icon: .Some(.Undo), is_icon_only: true, is_off: !s.can_undo() || is_away }, .Undo)
+    if is_configuring {
+        push_button(mut v, "done", ButtonSpec { label: "Done", look: .Raised }, .Configure)
+        frame_buttons(s, mut v)
+        return
+    }
+    push_button(mut v, "delete", ButtonSpec { label: "Delete", icon: .Some(.Delete), is_icon_only: true, is_off: s.shots.is_empty() || is_busy }, .Ask(.Delete))
+    push_button(mut v, "undo", ButtonSpec { label: "Undo", icon: .Some(.Undo), is_icon_only: true, is_off: !s.can_undo() || is_busy }, .Undo)
     push_button(mut v, "copy", ButtonSpec { label: "Copy", look: .Raised, is_off }, .Ask(.Copy))
     push_button(mut v, "save", ButtonSpec { label: "Save", look: .Primary, is_off }, .Ask(.Save))
-    let look: Look = if s.is_configuring { .Picked } else { .Plain }
-    push_button(mut v, "settings", ButtonSpec { label: "Settings", icon: .Some(.Settings), look, is_icon_only: true, is_off: is_busy }, .Configure)
+    push_button(mut v, "settings", ButtonSpec { label: "Settings", icon: .Some(.Settings), is_icon_only: true, is_off: is_busy }, .Configure)
     frame_buttons(s, mut v)
 }
 
@@ -993,7 +1003,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
                 let cut = v.style(ui.Style { clip_children: true })
                 v.stack("stage", ui.Box { style: cut, w: .Fill, h: .Fill }) { mut v =>
                     dots(mut v, window)
-                    if s.is_configuring { settings_panel(s, mut v); return }
+                    if s.is_configuring { settings_page(s, mut v); return }
                     match s.shot() {
                         .Some(shot) => v.col("work", ui.Box { h: .Fill, align: .Center }) { mut v =>
                             let space = ui.Insets { left: 0.0, top: MARGIN, right: 0.0, bottom: 0.0 }

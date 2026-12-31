@@ -608,6 +608,21 @@ test "keys on Linux are saved as X11 names them" {
     assert has_global_keys(.MacOs, false)
 }
 
+/// Where something in the settings is, by the keys that lead to it.
+fn setting_at(scene: ui.Scene<Msg>, path: [str]) -> Option<ui.Rect> {
+    let id = ui.key("window")
+    for name in ["root", "body", "stage", "settings", "deck", "inset", "columns"] { id = id.child(name) }
+    for name in path { id = id.child(name) }
+    scene.rect_of(id)
+}
+
+/// Clicks the middle of something in the settings. Returns whether it is there.
+fn press(mut scene: ui.Scene<Msg>, mut window: ui.Window, mut s: State, path: [str]) -> bool needs { ui.WindowHost } {
+    let .Some(at) = setting_at(scene, path) else { return false }
+    click(mut scene, mut window, mut s, at.x + at.w / 2.0, at.y + at.h / 2.0, .Left)
+    true
+}
+
 test "X11 offers keys to change, and Wayland shows the commands" {
     provide { ui.WindowHost } {
         for has_keys in [true, false] {
@@ -622,17 +637,14 @@ test "X11 offers keys to change, and Wayland shows the commands" {
             let _ = update(mut s, .Configure, ui.Cmds.new<Msg>())
             scene.invalidate()
             frame(mut scene, mut window, s)
-            let above: f32 = if system_keys(std.os.target()).is_empty() { 5.0 } else { 6.0 }
-            let top = BAR_HEIGHT + 1.0 + (740.0 - BAR_HEIGHT - 1.0 - PANEL_ROW * (above + 5.0) - 27.0) / 2.0 + 13.0
             // The second one was refused, and can change all the same.
             for i in [0u64, 1u64] {
-                click(mut scene, mut window, mut s, 760.0, top + PANEL_ROW * (above + i.to_f32() + 0.5) + 1.0, .Left)
+                assert press(mut scene, mut window, mut s, ["before", "keys", MODES[i].command(), "change"]) == has_keys
                 assert (s.learning is .Some(at) && at == i) == has_keys
             }
-            // Reset Keys, at the end of the row above them.
             s.learning = .None
             s.settings.keys[0].name = "F5"
-            click(mut scene, mut window, mut s, 760.0, top + PANEL_ROW * (above - 0.5) + 1.0, .Left)
+            assert press(mut scene, mut window, mut s, ["before", "keys", "head", "reset"]) == has_keys
             assert (s.settings.keys[0].name == "1") == has_keys
             window.close()
         }
@@ -661,11 +673,13 @@ test "the settings survive a restart, and a damaged file means the defaults" {
     provide { std.sys.Env.Test, std.sys.MemFs } {
         std.sys.Env.Test.set("XDG_CONFIG_HOME", "/settings")
         assert load_settings().is_popup_shown && load_settings().keys[0].name == "1"
-        let settings = Settings { is_hidden_for_region: false, is_popup_shown: false, is_at_login: true }
+        assert !load_settings().is_saved && load_settings().folder.is_empty()
+        let settings = Settings { is_hidden_for_region: false, is_popup_shown: false, is_saved: true, folder: "/home/me/Shots", is_at_login: true }
         settings.keys[2] = Shortcut { code: 96u32, name: "F5", mods: 0u32 }
         save_settings(settings)?
         let found = load_settings()
         assert !found.is_hidden_for_region && !found.is_popup_shown && found.is_at_login
+        assert found.is_saved && found.folder == "/home/me/Shots"
         assert found.keys[2].name == "F5" && found.keys[2].code == 96u32 && found.keys[3].name == "4"
         // Older versions had four modes, and their keys stay when there are more.
         let four = Settings { ..settings.clone() }
@@ -682,6 +696,43 @@ test "the settings survive a restart, and a damaged file means the defaults" {
         ] {
             std.sys.Fs.write_atomic(path, text)?
             assert load_settings().is_at_login == is_at_login && load_settings().keys.len() == MODES.len()
+        }
+    }
+}
+
+test "every file goes to the chosen folder under a name of its own" {
+    provide { std.sys.Clock.Test, std.sys.MemFs } {
+        let s = State { home: "/home/me" }
+        assert s.folder() == "/home/me/Pictures/Snapfang" && s.folder_name() == "Pictures/Snapfang"
+        // Two in the same second.
+        let (first, second) = (save_png(s.folder(), [1u8])?, save_png(s.folder(), [2u8])?)
+        assert first != second && second.ends_with(" (2).png") && first.starts_with("/home/me/Pictures/Snapfang/")
+        assert std.sys.Fs.read(first)? == [1u8] && std.sys.Fs.read(second)? == [2u8]
+        for (address, folder, name) in [
+            ("file:///home/me/My%20Shots/", "/home/me/My Shots", "My Shots"), ("file:///mnt/disk", "/mnt/disk", "/mnt/disk"), ("file:///", "/", "/"),
+            ("file:///mnt/a-disk-with-a-long-name/and/many/folders", "/mnt/a-disk-with-a-long-name/and/many/folders", "…/folders"),
+        ] {
+            s.is_unsaved = false
+            s.hear_folder(std.bytes.of_str(address))
+            assert s.folder() == folder && s.folder_name() == name && s.is_unsaved && s.notice.is_empty()
+        }
+        // A desktop that cannot ask changes nothing.
+        s.is_unsaved = false
+        s.hear_folder([])
+        assert s.folder().ends_with("/folders") && !s.is_unsaved && !s.notice.is_empty()
+    }
+}
+
+test "a screenshot that is saved keeps its file, and one that cannot be says so" {
+    provide { std.sys.Host, TraySys, ui.WindowHost } {
+        // The files stay in memory.
+        provide { std.sys.Clock.Test, std.sys.MemFs } {
+            let s = State { home: "/home/me" }
+            s.add_shot(Shot { image: sample(20, 10) })
+            assert export(mut s, .Save) && s.notice == "Saved to Pictures/Snapfang."
+            assert s.shots[0].files.len() == 1 && std.sys.Fs.exists(s.shots[0].files[0])?
+            s.settings.folder = "Shots"
+            assert !export(mut s, .Save) && s.shots[0].files.len() == 1 && s.notice.contains("settings")
         }
     }
 }
@@ -735,27 +786,40 @@ test "the switches change the settings, and a new shot closes them" {
         let window = ui.Window.open(760.0, 480.0, "", .Dark, ui.SurfaceMode.Headless {})
         let scene = ui.Scene.new<Msg>(760.0, 480.0)
         frame(mut scene, mut window, s)
-        // The button at the end of the bar, in the smallest window.
-        click(mut scene, mut window, mut s, 730.0, 26.0, .Left)
-        assert s.is_configuring
-        // The panel is centered below the bar.
-        let is_linux = std.os.target() is .Linux
-        let height = PANEL_ROW * (if is_linux { 10.0 } else { 11.0 }) + 1.0 + 24.0 + 2.0
-        assert height <= 480.0 - BAR_HEIGHT - 1.0
-        let top = BAR_HEIGHT + 1.0 + (480.0 - BAR_HEIGHT - 1.0 - height) / 2.0 + 13.0
-        for i in 1..5 { click(mut scene, mut window, mut s, 380.0, top + PANEL_ROW * (i.to_f32() + 0.5), .Left) }
-        assert !s.settings.is_hidden_for_region && !s.settings.is_popup_shown && s.settings.is_at_login && s.is_unsaved
-        assert s.settings.has_system_keys != is_linux
+        // The button at the end of the bar opens them, and Done takes its place.
+        for is_open in [true, false, true] {
+            click(mut scene, mut window, mut s, 730.0, 26.0, .Left)
+            assert s.is_configuring == is_open
+        }
+        // Everything fits into the smallest window, also beside the filmstrip.
+        for path in [["before", "keys"], ["later", "during"], ["later", "login"]] {
+            assert setting_at(scene, path) is .Some(at) && at.x > 10.0 && at.y > BAR_HEIGHT + 10.0 && at.x + at.w < 750.0 && at.y + at.h < 470.0
+        }
+        for path in [["later", "during", "hide"], ["later", "after", "popup"], ["later", "after", "save"], ["later", "login", "start"]] {
+            assert press(mut scene, mut window, mut s, path)
+        }
+        assert !s.settings.is_hidden_for_region && !s.settings.is_popup_shown && s.settings.is_at_login && s.settings.is_saved && s.is_unsaved
+        assert press(mut scene, mut window, mut s, ["later", "after", "folder", "choose"])
+        assert s.request is .Some(.Folder) && s.is_configuring
+        let has_system = press(mut scene, mut window, mut s, ["before", "system", "take"])
+        assert has_system == !(std.os.target() is .Linux) && s.settings.has_system_keys == has_system
         // The first row of keys is locked now, and the third is not.
-        if !is_linux {
+        if has_system {
             s.settings.keys[0].name = "F5"
-            click(mut scene, mut window, mut s, 600.0, top + PANEL_ROW * 6.5 + 1.0, .Left)
+            assert press(mut scene, mut window, mut s, ["before", "keys", "region", "change"])
             assert s.learning is .None && menu_items(s, .Capture(.Region)).len() == 1 && menu_items(s, .Capture(.Record)).len() == 2
-            click(mut scene, mut window, mut s, 600.0, top + PANEL_ROW * 8.5 + 1.0, .Left)
+            assert press(mut scene, mut window, mut s, ["before", "keys", "record", "change"])
             assert s.learning is .Some(2)
             let _ = update(mut s, .ResetKeys, ui.Cmds.new<Msg>())
             assert s.settings.keys[0].name == "F5"
         }
+        // A recording can be stopped from the bar even while the settings are open.
+        s.recording = .Some(1)
+        scene.invalidate()
+        frame(mut scene, mut window, s)
+        click(mut scene, mut window, mut s, 190.0, 26.0, .Left)
+        assert s.request is .Some(.Stop)
+        s.recording = .None
         s.add_shot(Shot { image: sample(40, 30) })
         assert !s.is_configuring
         window.close()

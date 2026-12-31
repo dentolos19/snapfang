@@ -29,6 +29,9 @@ static int32_t pressed = -1;
 static dbus_uint32_t change_call, shot_call;
 static bool is_shot_done;
 static char shot[4096];
+static dbus_uint32_t folder_call;
+static bool is_folder_done;
+static char folder[4096];
 
 // The displays: where they are and how large in points, and how large in pixels.
 static struct display { struct wl_proxy *output, *details; int32_t at[2], size[2], pixels[2]; bool is_turned; } displays[16];
@@ -331,6 +334,16 @@ static void take_response(const char *request, DBusMessageIter *from) {
     } else if (strcmp(request, "snapfang_shot") == 0) {
         if (refusal == 0) copy_value(from, "uri", shot, sizeof(shot));
         is_shot_done = true;
+    } else if (strcmp(request, "snapfang_folder") == 0) {
+        // The user closed the question with 1. Anything above is an error.
+        if (refusal == 0 && find_value(from, "uris", DBUS_TYPE_ARRAY, &value)) {
+            DBusMessageIter list;
+            const char *address = "";
+            dbus_message_iter_recurse(&value, &list);
+            if (dbus_message_iter_get_arg_type(&list) == DBUS_TYPE_STRING) dbus_message_iter_get_basic(&list, &address);
+            snprintf(folder, sizeof(folder), "%s", address);
+        }
+        is_folder_done = refusal != 1;
     } else if (strcmp(request, "snapfang_cast") == 0 && refusal == 0) {
         copy_value(from, "session_handle", cast, sizeof(cast));
         choose_source();
@@ -349,6 +362,7 @@ static void handle(DBusMessage *message) {
     if (dbus_message_get_type(message) == DBUS_MESSAGE_TYPE_ERROR) {
         dbus_uint32_t call = dbus_message_get_reply_serial(message);
         if (call == shot_call) is_shot_done = true;
+        if (call == folder_call) is_folder_done = true;
         // Older portals cannot open the settings for this.
         if (call == change_call) news = FIXED;
         if (call == cast_call && cast[0] && old_token[0]) {
@@ -459,6 +473,46 @@ int32_t snapfang_portal_shot(uint8_t *into, size_t into_len) {
     size_t len = strlen(shot);
     if (len > into_len) return 0;
     memcpy(into, shot, len);
+    return (int32_t)len;
+}
+
+void snapfang_ask_folder(const uint8_t *from, size_t from_len) {
+    folder[0] = 0;
+    is_folder_done = !connect_portal();
+    if (is_folder_done) return;
+    DBusMessage *call = portal_call("org.freedesktop.portal.FileChooser", "OpenFile");
+    const char *parent = "", *title = "Choose Where Screenshots and Recordings Go", *name = "current_folder";
+    dbus_bool_t is_directory = TRUE;
+    DBusMessageIter to, options, entry, variant, bytes;
+    dbus_message_iter_init_append(call, &to);
+    dbus_message_iter_append_basic(&to, DBUS_TYPE_STRING, &parent);
+    dbus_message_iter_append_basic(&to, DBUS_TYPE_STRING, &title);
+    open_options(&to, &options);
+    add_text(&options, "handle_token", "snapfang_folder");
+    add_option(&options, "directory", DBUS_TYPE_BOOLEAN, &is_directory);
+    // A path is bytes here, with a zero at the end.
+    dbus_message_iter_open_container(&options, DBUS_TYPE_DICT_ENTRY, NULL, &entry);
+    dbus_message_iter_append_basic(&entry, DBUS_TYPE_STRING, &name);
+    dbus_message_iter_open_container(&entry, DBUS_TYPE_VARIANT, "ay", &variant);
+    dbus_message_iter_open_container(&variant, DBUS_TYPE_ARRAY, "y", &bytes);
+    for (size_t i = 0; i <= from_len; i++) {
+        uint8_t byte = i < from_len ? from[i] : 0;
+        dbus_message_iter_append_basic(&bytes, DBUS_TYPE_BYTE, &byte);
+    }
+    dbus_message_iter_close_container(&variant, &bytes);
+    dbus_message_iter_close_container(&entry, &variant);
+    dbus_message_iter_close_container(&options, &entry);
+    dbus_message_iter_close_container(&to, &options);
+    folder_call = send_call(call);
+}
+
+int32_t snapfang_folder(uint8_t *into, size_t into_len) {
+    read_portal();
+    if (!is_folder_done) return -1;
+    is_folder_done = false;
+    size_t len = strlen(folder);
+    if (len > into_len) return 0;
+    memcpy(into, folder, len);
     return (int32_t)len;
 }
 

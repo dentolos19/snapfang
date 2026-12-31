@@ -18,6 +18,10 @@ struct Shortcut {
 struct Settings {
     is_hidden_for_region: bool = true
     is_popup_shown: bool = true
+    /// Whether every screenshot is saved right away. Recordings always are, because they are too large for memory.
+    is_saved: bool = false
+    /// Where screenshots and recordings go, or empty for `Pictures/Snapfang`.
+    folder: str = ""
     /// Whether Snapfang starts in the tray when the user signs in.
     is_at_login: bool = false
     /// Whether `system_keys` take the place of `keys` where there are some, or Snapfang has the keys of GNOME.
@@ -197,54 +201,119 @@ fn State.hear(mut s: State, os: std.os.Os, request: Request) {
     }
 }
 
+/// Takes the folder that the user chose since the last time. Returns whether there is an answer.
+fn State.take_folder(mut s: State) -> bool needs { TraySys } {
+    let into: Vec<u8> = Vec.filled(4096, 0u8)
+    let len = { let space = into.slice_mut(0, 4096); TraySys.folder(mut space) }
+    if len < 0 { return false }
+    s.hear_folder(into[0..len.to_u64()])
+    true
+}
+
+/// Takes the address of a folder, which is empty when the desktop could not ask for one.
+fn State.hear_folder(mut s: State, address: [u8]) {
+    let .Some(path) = portal_file(address) else {
+        s.notice = "Your desktop cannot ask for a folder. Install xdg-desktop-portal and try again."
+        return
+    }
+    s.notice = ""
+    s.settings.folder = if path.len() > 1 && path.ends_with("/") { path[0..path.len() - 1].clone() } else { move path }
+    s.is_unsaved = true
+}
+
 fn taken_by(i: u64) -> str { "${MODES[i].action_name()} already uses these keys." }
 
-const PANEL_WIDTH: f32 = 540.0
-/// All eleven rows fit below the bar of the smallest window.
-const PANEL_ROW: f32 = 34.0
+/// Everything about a capture in the order it happens: how it starts on the left, and what follows on the right.
+const SETTINGS_HEIGHT: f32 = 374.0
+const SETTINGS_WIDTH: f32 = 760.0
+const SETTING_ROW: f32 = 36.0
+/// With a note below the label.
+const TALL_ROW: f32 = 52.0
+const KEYS_ROW: f32 = 40.0
+/// The last group of both columns, so that their lines meet.
+const LAST_GROUP: f32 = 86.0
+/// Keys light up this far around them under the pointer, but line up with everything else.
+const KEYS_PAD: f32 = 6.0
 
-fn settings_panel(s: State, mut v: ui.View<Msg>) {
-    let style = v.style(ui.Style {
-        bg: .Some(rgb(CHASSIS)), radius: 13.0, border_w: 1.0, border: .Some(rgb(EDGE)), pad: ui.Insets.xy(18.0, 12.0),
-        shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.4,
-    })
+fn settings_page(s: State, mut v: ui.View<Msg>) {
+    let beside = if s.shots.len() > 1 { STRIP_WIDTH + 1.0 } else { 0.0 }
+    let deck = ui.Size { w: (v.vp().w - beside - 20.0).min(SETTINGS_WIDTH), h: SETTINGS_HEIGHT + 28.0 }
+    let lines = v.style(ui.Style { bg: .Some(rgb(HAIRLINE)), radius: 8.0, border_w: 1.0, border: .Some(rgb(HAIRLINE)), clip_children: true })
     v.col("settings", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-        v.col("panel", ui.Box { style, w: .Fixed { pt: PANEL_WIDTH }, h: .Hug }) { mut v =>
-            v.row("title", ui.Box { h: .Fixed { pt: PANEL_ROW }, align: .Center }) { mut v =>
-                v.text("text", "Settings", v.style(text_style(15.0, ui.FACE_SEMIBOLD, INK)))
-                v.space()
-                push_button(mut v, "done", ButtonSpec { label: "Done", look: .Raised }, .Configure)
-            }
-            toggle(mut v, "Hide this window while selecting a region", s.settings.is_hidden_for_region, .Flip(.HideForRegion))
-            toggle(mut v, "Show a pop-up after a capture", s.settings.is_popup_shown, .Flip(.ShowPopup))
-            toggle(mut v, "Start in the ${tray_name()} when you sign in", s.settings.is_at_login, .Flip(.AtLogin))
-            if !system_keys(std.os.target()).is_empty() {
-                toggle(mut v, "Take over Cmd + Shift + 3, 4, and 5 from macOS", s.settings.has_system_keys, .Flip(.SystemKeys))
-            } else if s.is_on_gnome {
-                toggle(mut v, "Take over GNOME's own screenshot keys", s.has_taken_keys(), .Flip(.SystemKeys))
-            } else if s.is_on_kde {
-                toggle(mut v, "Take over KDE's own screenshot keys", s.has_taken_keys(), .Flip(.SystemKeys))
-            }
-            v.rect("line", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(HAIRLINE)) }), h: .Fixed { pt: 1.0 } })
-            v.row("keys", ui.Box { h: .Fixed { pt: PANEL_ROW }, align: .Center }) { mut v =>
-                let about = if s.has_keys || s.can_ask_keys { "Keys that work from any app" } else { "Bind keys to these commands in your system settings" }
-                v.text("text", about, v.style(text_style(12.0, ui.FACE_REGULAR, MUTED)))
-                v.space()
-                if s.has_keys { push_button(mut v, "reset", ButtonSpec { label: "Reset Keys", look: .Raised }, .ResetKeys) }
-                if s.can_ask_keys {
-                    let label = if s.desktop_keys.is_empty() { "Set Up Keys" } else { "Change Keys" }
-                    push_button(mut v, "ask", ButtonSpec { label, look: .Raised }, .Ask(.Keys))
+        v.stack("deck", ui.Box.fixed(deck.w, deck.h)) { mut v =>
+            brackets(mut v, deck, rgb(SHUTTER))
+            v.col("inset", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0) }) { mut v =>
+                v.row("columns", ui.Box { style: lines, h: .Fill, gap: 1.0, pad: ui.Insets.all(1.0) }) { mut v =>
+                    v.col("before", ui.Box { h: .Fill, gap: 1.0 }) { mut v => before_capture(s, mut v) }
+                    v.col("later", ui.Box { h: .Fill, gap: 1.0 }) { mut v => after_capture(s, mut v) }
                 }
             }
-            for i in 0..MODES.len() { keys_row(s, mut v, i) }
         }
     }
 }
 
-fn toggle(mut v: ui.View<Msg>, label: str, is_on: bool, move msg: Msg) {
-    v.row(label, ui.Box { h: .Fixed { pt: PANEL_ROW }, align: .Center }) { mut v =>
-        v.text("text", label, v.style(text_style(13.0, ui.FACE_REGULAR, INK)))
-        v.space()
+fn before_capture(s: State, mut v: ui.View<Msg>) {
+    let system = if !system_keys(std.os.target()).is_empty() { "macOS" } else if s.is_on_gnome { "GNOME" } else if s.is_on_kde { "KDE" } else { "" }
+    let pad = ui.Insets { left: 16.0, top: 16.0, right: 16.0 - KEYS_PAD, bottom: 16.0 }
+    v.col("keys", ui.Box { style: v.style(ui.Style { bg: .Some(rgb(CHASSIS)) }), h: .Fill, pad }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed { pt: TALL_ROW }, gap: 10.0, pad: ui.Insets { right: KEYS_PAD } }) { mut v =>
+            let about = if s.learning is .Some(_) { "Escape keeps the old keys." } else if s.has_keys { "Click the keys to change them." } else if s.can_ask_keys { "Your desktop keeps the keys." } else { "Bind keys to these commands in your system settings." }
+            v.col("words", ui.Box { gap: 3.0 }) { mut v =>
+                heading(mut v, "Start a capture")
+                v.text("about", about, v.style(text_style(12.0, ui.FACE_REGULAR, MUTED)))
+            }
+            if s.has_keys { push_button(mut v, "reset", ButtonSpec { label: "Reset Keys", look: .Raised }, .ResetKeys) }
+            if s.can_ask_keys {
+                let label = if s.desktop_keys.is_empty() { "Set Up Keys" } else { "Change Keys" }
+                push_button(mut v, "ask", ButtonSpec { label, look: .Raised }, .Ask(.Keys))
+            }
+        }
+        for i in 0..MODES.len() { keys_row(s, mut v, i) }
+    }
+    if system.is_empty() { return }
+    let about = if system == "macOS" { "Cmd + Shift + 3, 4, and 5" } else { "The ones it has for screenshots" }
+    group(mut v, "system", .Fixed { pt: LAST_GROUP }) { mut v => toggle(mut v, "take", "Take over the keys of $system", about, s.has_taken_keys(), .Flip(.SystemKeys)) }
+}
+
+fn after_capture(s: State, mut v: ui.View<Msg>) {
+    group(mut v, "during", .Hug) { mut v =>
+        heading(mut v, "While you select a region")
+        toggle(mut v, "hide", "Hide this window", "", s.settings.is_hidden_for_region, .Flip(.HideForRegion))
+    }
+    group(mut v, "after", .Fill) { mut v =>
+        heading(mut v, "After a capture")
+        toggle(mut v, "popup", "Show a pop-up", "", s.settings.is_popup_shown, .Flip(.ShowPopup))
+        toggle(mut v, "save", "Save every screenshot", "Recordings are always saved.", s.settings.is_saved, .Flip(.Save))
+        v.row("folder", ui.Box { h: .Fixed { pt: TALL_ROW }, gap: 10.0, align: .Center }) { mut v =>
+            labels(mut v, "Folder", s.folder_name())
+            push_button(mut v, "choose", ButtonSpec { label: "Change", look: .Raised }, .Ask(.Folder))
+            v.describe_label("Change the folder")
+        }
+    }
+    group(mut v, "login", .Fixed { pt: LAST_GROUP }) { mut v =>
+        heading(mut v, "When you sign in")
+        toggle(mut v, "start", "Start in the ${tray_name()}", "", s.settings.is_at_login, .Flip(.AtLogin))
+    }
+}
+
+fn group(mut v: ui.View<Msg>, key: str, h: ui.Sizing, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { style: v.style(ui.Style { bg: .Some(rgb(CHASSIS)) }), h, pad: ui.Insets.all(16.0) }) { mut v => body(mut v) }
+}
+
+fn heading(mut v: ui.View<Msg>, text: str) { v.text("heading", text, v.style(text_style(13.5, ui.FACE_SEMIBOLD, INK))) }
+
+/// What a row is about, with a note below it unless that is empty.
+fn labels(mut v: ui.View<Msg>, label: str, note: str) {
+    v.col("labels", ui.Box { gap: 2.0 }) { mut v =>
+        v.text("label", label, v.style(text_style(13.0, ui.FACE_REGULAR, INK)))
+        if !note.is_empty() { v.text("note", note, v.style(text_style(12.0, ui.FACE_REGULAR, MUTED))) }
+    }
+}
+
+fn toggle(mut v: ui.View<Msg>, key: str, label: str, note: str, is_on: bool, move msg: Msg) {
+    let height = if note.is_empty() { SETTING_ROW } else { TALL_ROW }
+    v.row(key, ui.Box { h: .Fixed { pt: height }, gap: 10.0, align: .Center }) { mut v =>
+        labels(mut v, label, note)
         let track = v.style(ui.Style { bg: .Some(rgb(if is_on { SHUTTER } else { EDGE })), radius: 10.0 })
         let justify: ui.Justify = if is_on { .End } else { .Start }
         v.row("track", ui.Box { style: track, align: .Center, justify, pad: ui.Insets.all(2.0), ..ui.Box.fixed(36.0, 20.0) }) { mut v =>
@@ -260,26 +329,21 @@ fn keys_row(s: State, mut v: ui.View<Msg>, i: u64) {
     let (mode, name) = (MODES[i], MODES[i].action_name())
     let is_learning = s.learning is .Some(at) && at == i
     let is_locked = s.is_locked(mode)
-    v.row_ix(i, ui.Box { h: .Fixed { pt: PANEL_ROW }, gap: 10.0, align: .Center }) { mut v =>
+    v.row(mode.command(), ui.Box { h: .Fixed { pt: KEYS_ROW }, gap: 10.0, align: .Center }) { mut v =>
         draw_icon(mut v, mode.icon(), 16.0, if mode.is_recording() { TALLY } else { INK })
-        v.text("name", name, v.style(text_style(13.0, ui.FACE_REGULAR, INK)))
-        v.space()
+        labels(mut v, name, if s.has_keys && !is_learning && !s.has_key(mode) { "Taken by another app" } else { "" })
+        if is_locked { draw_icon(mut v, .Lock, 13.0, MUTED) }
         if !s.has_keys {
-            if is_locked { draw_icon(mut v, .Lock, 13.0, MUTED) }
-            v.row("keys", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+            v.row("keys", ui.Box { w: .Hug, gap: 4.0, pad: ui.Insets { right: KEYS_PAD } }) { mut v =>
                 if s.has_key(mode) { for cap in s.caps_for(i) { key_cap(mut v, cap) } } else { key_cap(mut v, "snapfang ${mode.command()}") }
             }
             return
         }
-        if !is_learning && !s.has_key(mode) {
-            v.text("taken", "Taken by another app", v.style(text_style(11.0, ui.FACE_REGULAR, MUTED)))
-        }
-        if is_locked { draw_icon(mut v, .Lock, 13.0, MUTED) }
-        let border = rgb(if is_learning { SHUTTER } else { HAIRLINE })
-        let style = v.style(ui.Style { bg: .Some(rgb(CHASSIS)), hover_bg: if is_locked { .None } else { .Some(rgb(RAISED)) }, radius: 8.0, border_w: 1.0, border: .Some(border) })
-        v.row("change", ui.Box { style, w: .Hug, h: .Fixed { pt: 30.0 }, gap: 4.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+        let border = if is_learning { rgb(SHUTTER) } else { ui.Color.clear() }
+        let style = v.style(ui.Style { hover_bg: if is_locked { .None } else { .Some(rgb(HOVERED)) }, radius: 8.0, border_w: 1.0, border: .Some(border) })
+        v.row("change", ui.Box { style, w: .Hug, h: .Fixed { pt: 30.0 }, gap: 4.0, align: .Center, pad: ui.Insets.xy(KEYS_PAD, 0.0) }) { mut v =>
             if is_learning {
-                v.text("wait", "Press new keys, or Escape", v.style(text_style(12.0, ui.FACE_MEDIUM, INK)))
+                v.text("wait", "Press new keys", v.style(text_style(12.0, ui.FACE_MEDIUM, INK)))
             } else {
                 for cap in s.caps_for(i) { key_cap(mut v, cap) }
             }

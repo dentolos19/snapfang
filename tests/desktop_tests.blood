@@ -37,9 +37,7 @@ test "the settings lead to the keys of the desktop" {
         let window = ui.Window.open(1080.0, 740.0, "", .Dark, ui.SurfaceMode.Headless {})
         let scene = ui.Scene.new<Msg>(1080.0, 740.0)
         frame(mut scene, mut window, s)
-        let above: f32 = if system_keys(std.os.target()).is_empty() { 5.0 } else { 6.0 }
-        let top = BAR_HEIGHT + 1.0 + (740.0 - BAR_HEIGHT - 1.0 - PANEL_ROW * (above + 5.0) - 27.0) / 2.0 + 13.0
-        click(mut scene, mut window, mut s, 760.0, top + PANEL_ROW * (above - 0.5) + 1.0, .Left)
+        assert press(mut scene, mut window, mut s, ["before", "keys", "head", "ask"])
         assert s.request is .Some(.Keys)
         window.close()
     }
@@ -104,9 +102,7 @@ test "only GNOME and KDE offer the switch for their keys" {
             let window = ui.Window.open(1080.0, 740.0, "", .Dark, ui.SurfaceMode.Headless {})
             let scene = ui.Scene.new<Msg>(1080.0, 740.0)
             frame(mut scene, mut window, s)
-            // The fourth row of eleven, and the line above the keys where there are only ten.
-            let top = BAR_HEIGHT + 1.0 + (740.0 - BAR_HEIGHT - 1.0 - PANEL_ROW * 11.0 - 27.0) / 2.0 + 13.0
-            click(mut scene, mut window, mut s, 760.0, top + PANEL_ROW * 4.5, .Left)
+            assert press(mut scene, mut window, mut s, ["before", "system", "take"]) == (is_on_gnome || is_on_kde)
             assert s.settings.has_system_keys == is_on_gnome && s.settings.has_kde_keys == is_on_kde
             window.close()
         }

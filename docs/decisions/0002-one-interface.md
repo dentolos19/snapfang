@@ -1,6 +1,6 @@
 # 0002. One Interface on Every System
 
-- Status: Accepted, with the missing tray superseded by 0004, the fixed keys by 0006, the missing keys on Linux by 0018 and 0021, and the title bar on GNOME by 0022
+- Status: Accepted, with the missing tray superseded by 0004, the fixed keys by 0006, the missing keys on Linux by 0018 and 0021, the title bar on GNOME by 0022, and the fixed folder by 0028
 - Date: 2026-12-29
 
 ## Context

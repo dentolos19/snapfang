@@ -285,6 +285,29 @@ int32_t snapfang_trash(const uint8_t *path, size_t path_len) {
     }
 }
 
+static NSData *folder;
+
+void snapfang_ask_folder(const uint8_t *from, size_t from_len) {
+    @autoreleasepool {
+        NSOpenPanel *panel = [NSOpenPanel openPanel];
+        panel.canChooseFiles = NO;
+        panel.canChooseDirectories = YES;
+        panel.canCreateDirectories = YES;
+        panel.message = @"Choose where screenshots and recordings go.";
+        panel.prompt = @"Choose";
+        panel.directoryURL = [NSURL fileURLWithPath:text(from, from_len) isDirectory:YES];
+        if ([panel runModal] == NSModalResponseOK) folder = [panel.URL.absoluteString dataUsingEncoding:NSUTF8StringEncoding];
+    }
+}
+
+int32_t snapfang_folder(uint8_t *into, size_t into_len) {
+    NSData *address = folder;
+    folder = nil;
+    if (!address || address.length > into_len) return -1;
+    [address getBytes:into length:address.length];
+    return (int32_t)address.length;
+}
+
 int32_t snapfang_copy_png(const uint8_t *png, size_t png_len) {
     @autoreleasepool {
         NSPasteboard *board = NSPasteboard.generalPasteboard;

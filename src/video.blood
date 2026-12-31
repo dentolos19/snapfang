@@ -117,16 +117,16 @@ fn trim_command(os: std.os.Os, clip: Clip, encoder: str, to: str) -> Vec<str> {
     move command
 }
 
-/// Saves what the trim keeps as a new video and returns its path. The original stays as it is.
+/// Saves what the trim keeps as a new video in `folder` and returns its path. The original stays as it is.
 /// `turn` runs the window once and returns whether to go on.
-fn trim(clip: Clip, turn: |u64| -> bool) -> str
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process }
+fn trim(clip: Clip, folder: str, turn: |u64| -> bool) -> str
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process }
     fails { Failed, std.sys.IoError }
 {
     check_exists(clip.path)?
-    let path = new_path(if std.os.target() is .MacOs { "mov" } else { "mp4" })?
+    let path = new_path(folder, if std.os.target() is .MacOs { "mov" } else { "mp4" })?
     // The folder only ever gets whole videos. A folder inside it is on the same disk, so the move is instant.
-    let dir = std.r#test.TempDir.new_in(folder()?, ".trim")?
+    let dir = std.r#test.TempDir.new_in(folder, ".trim")?
     defer dir.close_quiet()
     let part = std.path.join(dir.path(), std.path.file_name(path) ?? "trim")
     let encoder = available_h264_encoder()
@@ -145,7 +145,7 @@ fn trim(clip: Clip, turn: |u64| -> bool) -> str
 }
 
 fn check_exists(path: str) needs { std.sys.Fs } fails { Failed, std.sys.IoError } {
-    if !std.sys.Fs.exists(path)? { fail Failed { message: "The video is no longer in Pictures/Snapfang." } }
+    if !std.sys.Fs.exists(path)? { fail Failed { message: "The video is no longer where it was saved." } }
 }
 
 /// Opens the video in the app that the system uses for videos.

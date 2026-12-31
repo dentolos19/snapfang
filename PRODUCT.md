@@ -20,8 +20,8 @@ People who explain things with pictures and short videos, and who switch between
 - **Trimming**: The start and end of a recording can be cut off. The original stays.
 - **Filmstrip**: The last eight screenshots and recordings stay open until the app quits.
 - **Deleting**: What is in the filmstrip can be deleted together with its file, which goes to the Trash.
-- **Settings**: The keys, whether Snapfang takes over the screenshot keys of the system, whether the window hides while a region is selected, whether a pop-up shows after a capture, and whether Snapfang starts when the user signs in.
-- **One Place for Files**: Everything is saved to `Pictures/Snapfang` with the date and time as its name.
+- **Settings**: The keys, whether Snapfang takes over the screenshot keys of the system, whether the window hides while a region is selected, whether a pop-up shows after a capture, whether every screenshot is saved, where files go, and whether Snapfang starts when the user signs in.
+- **One Place for Files**: Everything is saved to one folder with the date and time as its name. It is `Pictures/Snapfang` unless the user chooses another. Recordings are always saved, and screenshots on request or every time.
 
 ## Scope
 
@@ -37,5 +37,5 @@ People who explain things with pictures and short videos, and who switch between
 - Windows. See [0020](docs/decisions/0020-without-windows.md).
 - Recording sound or the camera, and pausing a recording.
 - Editing videos beyond trimming them.
-- Browsing or deleting files from earlier launches. They are in `Pictures/Snapfang`.
+- Browsing or deleting files from earlier launches. They are in the folder for files.
 - Uploading, accounts, and sharing links.

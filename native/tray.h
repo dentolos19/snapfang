@@ -24,6 +24,11 @@ int32_t snapfang_capture_take(int32_t x, int32_t y, int32_t w, int32_t h, int32_
 int32_t snapfang_capture_copy(uint8_t *rgba, size_t rgba_len);
 // Moves a file to the Trash of macOS. Returns 0 when it stays where it is.
 int32_t snapfang_trash(const uint8_t *path, size_t path_len);
+// Asks the user for a folder, starting in `from`. macOS waits for the answer, and Linux asks the desktop portal.
+void snapfang_ask_folder(const uint8_t *from, size_t from_len);
+// Writes the address of the folder that was chosen since the last call to `into` and returns how long that is, 0 when the
+// desktop could not ask, and -1 when nothing was chosen.
+int32_t snapfang_folder(uint8_t *into, size_t into_len);
 // Puts a PNG on the clipboard of macOS. Returns 0 when that fails.
 int32_t snapfang_copy_png(const uint8_t *png, size_t png_len);
 // Stops macOS from answering its own screenshot keys until the app quits, or lets it answer them again.

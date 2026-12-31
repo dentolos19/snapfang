@@ -111,6 +111,7 @@ fn step_within(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, wa
         scene.invalidate()
     }
     if s.take_desktop_keys() { scene.invalidate() }
+    if s.take_folder() { scene.invalidate() }
     let frame = frame_from(TraySys.frame_state())
     if frame != s.frame { s.frame = frame; scene.invalidate() }
     if s.is_visible { act_on_frame(mut window, mut s) }
@@ -193,7 +194,7 @@ fn record_screen(
         // With nothing else to stop it, a recording needs the Stop button in the window.
         if s.is_visible && controls.is_empty() && !has_tray() && !s.hotkeys.contains(.Record) { window.set_visible(true) }
         let panel = ui.Scene.new<Msg>(CONTROLS_WIDTH, CONTROLS_HEIGHT)
-        let path = record(area, screen) { seconds =>
+        let path = record(s.folder(), area, screen) { seconds =>
             if !(s.recording is .Some(last) && last == seconds) {
                 s.recording = .Some(seconds)
                 show_in_tray(s.recording)
@@ -209,7 +210,7 @@ fn record_screen(
             is_open && !is_stopped
         }?
         if is_open { s.add_shot(open_video(path)) }
-        saved(path)
+        s.saved()
     } catch {
         Failed { message } => message,
         std.sys.IoError { path, kind, .. } => "The recording failed: $kind $path",
@@ -306,13 +307,13 @@ fn trim_shot(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State) -> b
     s.is_trimming = true
     scene.invalidate()
     s.notice = try {
-        let path = trim(clip) { _ =>
+        let path = trim(clip, s.folder()) { _ =>
             is_open = step(mut window, mut scene, mut s) && !(s.request is .Some(.Quit))
             s.request = .None
             is_open
         }?
         s.insert_shot(at + 1, open_video(path))
-        saved(path)
+        s.saved()
     } catch {
         Failed { message } => message,
         std.sys.IoError { path, kind, .. } => "The trim failed: $kind $path",
@@ -380,8 +381,12 @@ fn crop_shot(mut s: State, area: ui.Rect) needs { ui.WindowHost } {
     } catch { Failed { message } => s.notice = message }
 }
 
-/// Copies or saves the current screenshot. Returns whether that worked.
-fn export(mut s: State, is_copy: bool) -> bool
+/// What to do with a screenshot.
+@derive(Copy, Eq)
+enum Output { Copy, Save, Both }
+
+/// Copies the current screenshot, saves it, or both. Returns whether that worked.
+fn export(mut s: State, to: Output) -> bool
     needs { TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost }
 {
     let .Some(shot) = s.shot() else { return false }
@@ -389,17 +394,16 @@ fn export(mut s: State, is_copy: bool) -> bool
     let is_done = false
     s.notice = try {
         let png = image.png_encode(render(shot)?)?
-        if is_copy {
-            copy_png(png)?
-            is_done = true
-            COPIED
-        } else {
-            let path = save_png(png)?
-            is_done = true
-            let text = saved(path)
+        let text = "$COPIED to the clipboard."
+        // Goes first, because the file is there to stay even when copying fails.
+        if !(to is .Copy) {
+            let path = save_png(s.folder(), png)?
+            text = if to is .Both { "$COPIED and saved to ${s.folder_name()}." } else { s.saved() }
             s.shots[s.current].files.push(move path)
-            move text
         }
+        if !(to is .Save) { copy_png(png)? }
+        is_done = true
+        move text
     } catch {
         Failed { message } => message,
         std.sys.IoError { path, kind, .. } => "Could not write the file: $kind $path",
@@ -494,7 +498,7 @@ fn upload_pictures(mut window: ui.Window, mut s: State) needs { ui.WindowHost } 
 fn run(start: Option<Request>)
     needs { TraySys, std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WaylandHost, ui.WindowHost }
 {
-    let s = State { is_visible: start is .Some(.Show), settings: load_settings() }
+    let s = State { is_visible: start is .Some(.Show), settings: load_settings(), home: std.sys.Env.var("HOME") ?? "" }
     s.is_on_gnome = is_gnome()
     s.is_on_kde = is_kde()
     s.has_keys = has_global_keys(std.os.target(), TraySys.has_x11_keys() != 0)
@@ -607,7 +611,7 @@ fn run(start: Option<Request>)
                 if is_taken && s.has_picture() {
                     // Why a page ended early matters more than that it was copied.
                     let early = s.notice.clone()
-                    if !export(mut s, true) { is_failed = true } else if !early.is_empty() { s.notice = move early }
+                    if !export(mut s, if s.settings.is_saved { .Both } else { .Copy }) { is_failed = true } else if !early.is_empty() { s.notice = move early }
                 }
                 let was_visible = s.is_visible
                 // A cancelled capture brings back only a window that was open.
@@ -624,14 +628,15 @@ fn run(start: Option<Request>)
                 }
             }
             .Crop(area) => crop_shot(mut s, area)
-            .Copy => { let _ = export(mut s, true) }
-            .Save => { let _ = export(mut s, false) }
+            .Copy => { let _ = export(mut s, .Copy) }
+            .Save => { let _ = export(mut s, .Save) }
             .Delete => delete_shot(mut s)
             .Play => if !play_shot(mut window, mut scene, mut s) { return }
             .OpenOutside => open_shot_outside(mut s)
             .Trim => if !trim_shot(mut window, mut scene, mut s) { return }
             .Show => show(mut window, mut scene, mut s)
             .Keys => change_desktop_keys(mut s)
+            .Folder => TraySys.ask_folder(s.folder())
             // Nobody waits for this screenshot, so the first one that fails says why.
             .Allow => {
                 if !allow_shots(mut window, mut scene, mut s) { return }

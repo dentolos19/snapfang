@@ -1,7 +1,8 @@
-/// Gets the result out: to the clipboard, or to one folder that is the same on every system.
+/// Gets the result out: to the clipboard, or to the one folder that the user chose.
 namespace snapfang
 
-const COPIED: str = "Copied to the clipboard."
+/// What every message about a copied screenshot begins with.
+const COPIED: str = "Copied"
 
 /// Copies `png` to the clipboard.
 pub fn copy_png(png: Vec<u8>)
@@ -24,32 +25,43 @@ pub fn copy_png(png: Vec<u8>)
     }
 }
 
-/// Where screenshots and recordings go. Creates it when it is missing.
-fn folder() -> str needs { std.sys.Env, std.sys.Fs } fails { Failed, std.sys.IoError } {
-    let .Some(home) = std.sys.Env.var("HOME") else { fail Failed { message: "HOME is not set." } }
-    let folder = std.path.join(std.path.join(home, "Pictures"), "Snapfang")
+/// The longest name of a folder that fits into the settings and beside the buttons of the bar.
+const MAX_FOLDER_NAME: u64 = 32
+
+/// Where screenshots and recordings go.
+fn State.folder(s: State) -> str {
+    if !s.settings.folder.is_empty() { return s.settings.folder.clone() }
+    std.path.join(std.path.join(s.home, "Pictures"), "Snapfang")
+}
+
+/// The folder as the user knows it: without the way to their home folder, and only its end when it is long.
+fn State.folder_name(s: State) -> str {
+    let (folder, home) = (s.folder(), "${s.home}/")
+    let name = if folder.starts_with(home) { folder[home.len()..folder.len()].clone() } else { folder.clone() }
+    if name.len() <= MAX_FOLDER_NAME { move name } else { "…/${std.path.file_name(folder) ?? folder}" }
+}
+
+/// Tells the user where a file went. Its name would not fit beside a long folder.
+fn State.saved(s: State) -> str { "Saved to ${s.folder_name()}." }
+
+/// A dated path in `folder` that no file has yet. Creates the folder when it is missing.
+fn new_path(folder: str, extension: str) -> str needs { std.sys.Clock, std.sys.Fs } fails { Failed, std.sys.IoError } {
+    if !folder.starts_with("/") { fail Failed { message: "Choose a folder for screenshots and recordings in the settings." } }
     std.sys.Fs.make_dir_all(folder)?
-    move folder
-}
-
-/// Tells the user where a file went, without the long way to their home folder.
-fn saved(path: str) -> str { "Saved to Pictures/Snapfang/${std.path.file_name(path) ?? path}" }
-
-/// A dated path in the folder.
-fn new_path(extension: str) -> str
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs }
-    fails { Failed, std.sys.IoError }
-{
     let name = std.time.format_civil(std.time.local(std.sys.Clock.wall())?, "%Y-%m-%d at %H.%M.%S")
-    std.path.join(folder()?, "$name.$extension")
+    let path = std.path.join(folder, "$name.$extension")
+    // Two screenshots can come in one second.
+    let count = 1u64
+    while std.sys.Fs.exists(path)? {
+        count += 1
+        path = std.path.join(folder, "$name ($count).$extension")
+    }
+    move path
 }
 
-/// Saves `png` and returns its path.
-pub fn save_png(png: Vec<u8>) -> str
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs }
-    fails { Failed, std.sys.IoError }
-{
-    let path = new_path("png")?
+/// Saves `png` in `folder` and returns its path.
+pub fn save_png(folder: str, png: Vec<u8>) -> str needs { std.sys.Clock, std.sys.Fs } fails { Failed, std.sys.IoError } {
+    let path = new_path(folder, "png")?
     std.sys.Fs.write_atomic(path, png)?
     move path
 }
