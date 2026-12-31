@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 VERSION=$(sed -n 's/^ *version: "\(.*\)"$/\1/p' package.blood)
-# Lets package managers see that a canary build is newer when the version is the same.
+# Lets package managers see that a preview build is newer when the version is the same.
 RELEASE=${GITHUB_RUN_NUMBER:-1}
 export VERSION RELEASE
 

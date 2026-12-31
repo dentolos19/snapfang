@@ -61,7 +61,7 @@ certificate:
     /usr/bin/openssl pkcs12 -export -name Snapfang -inkey "$dir/key" -in "$dir/certificate" -passout pass:snapfang -out "$dir/identity"
     security import "$dir/identity" -f pkcs12 -k ~/Library/Keychains/login.keychain-db -P snapfang -x -T /usr/bin/codesign
 
-# Builds the installers and the archive for this system into `dist/`. The canary build publishes them.
+# Builds the installers and the archive for this system into `dist/`. The `App Build` workflow releases them.
 [macos]
 package: (bundle ".tmp/Snapfang.app")
     mkdir -p dist

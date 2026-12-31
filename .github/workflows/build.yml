@@ -1,20 +1,58 @@
-name: Canary Build
-run-name: Canary Build
+name: App Build
+run-name: App Build (${{ inputs.environment }})
 on:
   workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment
+        type: choice
+        options:
+          - preview
+          - production
 permissions:
   contents: read
 concurrency:
-  group: Build
+  group: Build-${{ inputs.environment }}
   cancel-in-progress: false
 jobs:
+  prepare:
+    name: Choose Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - name: Checkout Source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Fails before the builds when the version is already out.
+      - name: Choose Release
+        id: release
+        run: |
+          tag=release/preview
+          if [ "$ENVIRONMENT" = production ]; then
+            version=$(sed -n 's/^ *version: "\(.*\)"$/\1/p' package.blood)
+            tag="release/v${version:?package.blood has no version}"
+            if [ "$(gh release view "$tag" --json isDraft --jq .isDraft)" = false ]; then
+              echo "::error::$tag is already published. Raise the version in package.blood and macos/Info.plist first."
+              exit 1
+            fi
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+
   test:
     name: Quality Gate
     uses: ./.github/workflows/test.yml
 
   build:
     name: Build App (${{ matrix.os }})
-    needs: test
+    needs: [prepare, test]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -47,8 +85,8 @@ jobs:
           retention-days: 1
 
   release:
-    name: Replace Canary Release
-    needs: build
+    name: Create Release
+    needs: [prepare, build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -60,12 +98,24 @@ jobs:
           path: dist
           merge-multiple: true
 
-      # The first run has no release to delete.
-      - name: Replace Canary Release
+      - name: Create Release
         run: |
-          gh release delete canary --cleanup-tag --yes || true
-          gh release create canary dist/* --prerelease --target "$GITHUB_SHA" --title "Canary" \
-            --notes "Built from $GITHUB_SHA. It may be unstable, and the next canary build replaces it. See [Canary Builds]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY#canary-builds) for how to open it."
+          if [ "$ENVIRONMENT" = production ]; then
+            # Building a version again keeps the notes that were already written in its draft.
+            if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ]; then
+              gh release edit "$TAG" --target "$GITHUB_SHA"
+              gh release upload "$TAG" dist/* --clobber
+            else
+              gh release create "$TAG" dist/* --draft --target "$GITHUB_SHA" --title "Release ${TAG#release/v}" --notes ""
+            fi
+            exit
+          fi
+          # The first run has no release to delete.
+          gh release delete "$TAG" --cleanup-tag --yes || true
+          gh release create "$TAG" dist/* --prerelease --target "$GITHUB_SHA" --title "Preview" \
+            --notes "Built from $GITHUB_SHA. It may be unstable, and the next preview build replaces it. See [Releases]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY#releases) for how to install it."
         env:
+          ENVIRONMENT: ${{ inputs.environment }}
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}

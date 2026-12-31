@@ -100,9 +100,9 @@ In the window, press `S`, `A`, `B`, `P`, `T`, `R`, or `C` for Select, Arrow, Box
    just build
    ```
 
-### Canary Builds
+### Releases
 
-The [canary release](https://github.com/dentolos19/snapfang/releases/tag/canary) has the latest build for macOS on Apple silicon and Linux on x64. Run the `Canary Build` workflow to replace it. To update, install the newer file over the old one.
+The [releases](https://github.com/dentolos19/snapfang/releases) have builds for macOS on Apple silicon and Linux on x64. To update, install the newer file over the old one.
 
 | System         | File                             | How to Install                                  |
 | -------------- | -------------------------------- | ----------------------------------------------- |
@@ -115,6 +115,11 @@ The Linux packages need Ubuntu 24.04, Debian 13, or newer. The `.zip` and `.tar.
 
 The builds are not signed with a paid certificate, so macOS warns about them. Open the app once, then choose **Open Anyway** in System Settings under Privacy & Security.
 
+The `App Build` workflow makes them for the environment it is run with:
+
+- `preview`: Replaces the [preview release](https://github.com/dentolos19/snapfang/releases/tag/release/preview), which may be unstable.
+- `production`: Drafts `release/vX.Y.Z` for the version in `package.blood`. GitHub creates the tag once the draft is published. Raise the version there and in `macos/Info.plist` for the next release.
+
 ### Packaging
 
 Build the installers and the archive for the system you are on into `dist/`.
@@ -123,7 +128,7 @@ Build the installers and the archive for the system you are on into `dist/`.
 just package
 ```
 
-Linux needs `dpkg-deb`, `rpmbuild`, `makepkg`, and `bsdtar`, which the [canary build](.github/workflows/build.yml) installs on Ubuntu.
+Linux needs `dpkg-deb`, `rpmbuild`, `makepkg`, and `bsdtar`, which the [app build](.github/workflows/build.yml) installs on Ubuntu.
 
 ### Installation
 
