@@ -110,14 +110,8 @@ fn peek_with_tool(path: str, at: f32) -> (image.Image, f32, bool)
 }
 
 /// The recording at `path`, ready for the filmstrip. Shows a blank picture when nothing here can read it.
-fn open_recording(path: str) -> Shot needs { TraySys, std.sys.Env, std.sys.Fs, std.sys.Process } {
+fn open_video(path: str) -> Shot needs { TraySys, std.sys.Env, std.sys.Fs, std.sys.Process } {
     let found: Option<(image.Image, f32, bool)> = try peek(path, 0.0)
-    clip_shot(path, move found)
-}
-
-/// Like `open_recording`, with a tool beside the app.
-fn open_video(path: str) -> Shot needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
-    let found: Option<(image.Image, f32, bool)> = try peek_with_tool(path, 0.0)
     clip_shot(path, move found)
 }
 

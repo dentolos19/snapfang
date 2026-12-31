@@ -229,10 +229,21 @@ test "a command gets everything that is copied, and one that stays behind holds 
 test "the window waits for the next frame only as long as it takes" {
     provide { std.sys.Host } {
         let (frames, longest, is_right) = (0u64, 0u64, true)
-        play_ffmpeg_paced(["/bin/sh", "-c", "printf aaaabbbbcccc"], 0.0, 4) { _, pixels, wait =>
+        play_ffmpeg(["/bin/sh", "-c", "printf aaaabbbbcccc"], 0.0, 4) { _, pixels, wait =>
             if pixels.is_empty() { longest = std.num.max(longest, wait) } else { frames += 1; is_right = is_right && wait == 0 }
             true
         }?
         assert frames == 3 && is_right && longest > 0 && longest <= READ_MS
     }
+}
+
+test "only the part that is scrolled is captured" {
+    let at = whole_pixels(ui.Rect.new(101.4, 50.6, 200.0, 99.0))
+    assert at == ui.Rect.new(101.0, 51.0, 200.0, 99.0)
+    let .Some((x11, all)) = part_command(false, at, 3840.0, ui.Rect.new(0.0, 0.0, 0.0, 0.0)) else { assert false; return }
+    assert x11[0] == "maim" && x11.contains("200x99+101+51") && all == ui.Rect.new(0.0, 0.0, 200.0, 99.0)
+    // Two pixels are one point, and the displays do not begin at zero.
+    let .Some((wayland, rest)) = part_command(true, at, 3840.0, ui.Rect.new(1920.0, -10.0, 1920.0, 0.0)) else { assert false; return }
+    assert wayland[0] == "grim" && wayland.contains("1970,15 101x50") && rest == ui.Rect.new(1.0, 1.0, 200.0, 99.0)
+    assert part_command(true, at, 3840.0, ui.Rect.new(0.0, 0.0, 2560.0, 0.0)) is .None
 }

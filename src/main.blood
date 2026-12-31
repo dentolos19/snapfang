@@ -75,9 +75,10 @@ fn show(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State) needs { u
 }
 
 /// Leaves only the tray icon.
-fn retreat(mut window: ui.Window, mut s: State) needs { ui.WindowHost } {
+fn retreat(mut window: ui.Window, mut s: State) needs { TraySys, ui.WindowHost } {
     window.set_visible(false)
     let _ = window.set_dock_icon_visible(false)
+    TraySys.video_peek_end()
     s.is_visible = false
     s.close_settings()
 }
@@ -129,7 +130,8 @@ fn capture_shot(mut s: State, mode: Mode, display: Option<ui.DisplayMetrics>, ex
     needs { TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost }
 {
     try {
-        let img = capture(display_area(display)?, exclude_self)?
+        if s.capture_tool.is_empty() && std.os.target() is .Linux && !is_shot_by_portal() { s.capture_tool = capture_tool()? }
+        let img = capture(display_area(display)?, exclude_self, s.capture_tool)?
         if mode is .Screen { s.add_shot(Shot { image: move img }); return .None }
         let .Some(part) = pick(img, display, mode) else { return .None }
         let .Some(cut) = crop(img, part.pixels) else { return .None }
@@ -199,7 +201,9 @@ fn record_screen(
         // With nothing else to stop it, a recording needs the Stop button in the window.
         if s.is_visible && controls.is_empty() && !has_tray() && !s.hotkeys.contains(.Record) { window.set_visible(true) }
         let panel = ui.Scene.new<Msg>(CONTROLS_WIDTH, CONTROLS_HEIGHT)
-        let path = record(s.folder(), area, screen) { seconds =>
+        if screen is .None && s.h264_encoder.is_empty() && std.os.target() is .Linux { s.h264_encoder = available_h264_encoder() }
+        let encoder = s.h264_encoder.clone()
+        let path = record(s.folder(), area, screen, encoder) { seconds =>
             if !(s.recording is .Some(last) && last == seconds) {
                 s.recording = .Some(seconds)
                 show_in_tray(s.recording)
@@ -227,10 +231,11 @@ fn record_screen(
 
 /// Takes the page in `part`, which begins with `first`, while it is scrolled. Returns whether the app goes on.
 fn scroll_screen(
-    mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, display: Option<ui.DisplayMetrics>, part: Selection, first: image.Image,
+    mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, display: Option<ui.DisplayMetrics>, part: Selection, move first: image.Image,
 ) -> bool
     needs { TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WaylandHost, ui.WindowHost }
 {
+    defer end_scroll_capture()
     // A key that was pressed over the picker would end this at once.
     let is_open = step_within(mut window, mut scene, mut s, 0)
     s.request = .None
@@ -253,7 +258,7 @@ fn scroll_screen(
     scene.invalidate()
     let panel = ui.Scene.new<Msg>(SCROLL_WIDTH, CONTROLS_HEIGHT)
     let shown = s.scroll
-    let page = scroll_page(mut s, first, { mut s =>
+    let page = scroll_page(mut s, move first, { mut s =>
         is_open = step(mut window, mut scene, mut s)
         if !controls.is_empty() {
             if s.scroll != shown { shown = s.scroll; panel.invalidate() }
@@ -264,7 +269,7 @@ fn scroll_screen(
         is_open
     }, { mut s =>
         try {
-            crop(capture(whole, true)?, part.pixels)
+            capture_region(whole, part, true, s.capture_tool)?
         } catch {
             Failed { message } => { s.notice = message; .None }
             std.sys.IoError { path, kind, .. } => { s.notice = "The screenshot failed: $kind $path"; .None }
@@ -312,7 +317,9 @@ fn trim_shot(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State) -> b
     s.is_trimming = true
     scene.invalidate()
     s.notice = try {
-        let path = trim(clip, s.folder()) { _ =>
+        if s.h264_encoder.is_empty() && std.os.target() is .Linux { s.h264_encoder = available_h264_encoder() }
+        let encoder = s.h264_encoder.clone()
+        let path = trim(clip, s.folder(), encoder) { _ =>
             is_open = step(mut window, mut scene, mut s) && !(s.request is .Some(.Quit))
             s.request = .None
             is_open
@@ -355,11 +362,17 @@ fn play_shot(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State) -> b
     s.is_frame_stale = false
     s.is_playing = true
     scene.invalidate()
+    let drawn_at = from
+    let dot_step = (clip.seconds / 500.0).max(0.016)
     try {
-        play(clip, from, w, h) { at, pixels =>
+        play(clip, from, w, h) { at, pixels, wait_ms =>
             if !pixels.is_empty() { s.picture = window.replace_image(s.picture, pixels, w.to_u64(), h.to_u64()) }
-            if !pixels.is_empty() || s.playhead != .Some(at) { s.playhead = .Some(at); scene.invalidate() }
-            is_open = step(mut window, mut scene, mut s)
+            if !pixels.is_empty() || (at - drawn_at).abs() >= dot_step {
+                s.playhead = .Some(at)
+                drawn_at = at
+                scene.invalidate()
+            }
+            is_open = step_within(mut window, mut scene, mut s, wait_ms)
             is_open && s.is_playing && s.is_visible && s.request is .None
         }?
         if s.is_playing && s.is_visible && s.request is .None { s.playhead = .Some(clip.end) }
@@ -425,7 +438,10 @@ fn export(mut s: State, to: Output) -> bool
 fn delete_shot(mut s: State) needs { TraySys, std.sys.Fs, std.sys.Process } {
     let .Some(shot) = s.shot() else { return }
     let files = shot.files.clone()
-    if shot.clip is .Some(clip) { files.push(clip.path.clone()) }
+    if shot.clip is .Some(clip) {
+        TraySys.video_peek_end()
+        files.push(clip.path.clone())
+    }
     s.notice = try {
         for file in files { trash(file)? }
         s.delete_shot()
@@ -518,6 +534,7 @@ fn run(start: Option<Request>)
         start_hidden: !s.is_visible, unified_toolbar: std.os.target() is .MacOs, min_w_pt: 760.0, min_h_pt: 480.0,
     })
     defer window.close()
+    defer TraySys.video_peek_end()
     if !window.is_open() { return }
     TraySys.open()
     show_in_tray(.None)
@@ -604,9 +621,9 @@ fn run(start: Option<Request>)
                     is_left_open = false
                     if needs_hide_wait(mode.is_recording()) { std.time.sleep(std.time.millis(HIDE_DELAY_MS)) }
                 }
-                let goes_on = match picked {
+                let goes_on = match move picked {
                     .Some((part, first)) => if mode is .Scroll {
-                        scroll_screen(mut window, mut scene, mut s, display, part, first)
+                        scroll_screen(mut window, mut scene, mut s, display, part, move first)
                     } else {
                         record_screen(mut window, mut scene, mut s, display, .Some(part))
                     }

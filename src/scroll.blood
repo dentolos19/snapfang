@@ -57,9 +57,9 @@ fn Scroll.label(scroll: Scroll) -> str {
 /// `turn` runs the windows once and returns whether the app goes on. `look` takes a frame, or says in `notice` why it
 /// cannot. `push` scrolls the page and returns whether that worked.
 fn scroll_page(
-    mut s: State, first: image.Image, turn: |mut State| -> bool, look: |mut State| -> Option<image.Image>, push: || -> bool,
+    mut s: State, move first: image.Image, turn: |mut State| -> bool, look: |mut State| -> Option<image.Image>, push: || -> bool,
 ) -> Option<image.Image> needs { std.sys.Clock } {
-    let stitcher = Stitcher.new(first.clone())
+    let stitcher = Stitcher.new(move first)
     let timer = std.time.Timer.start()
     while s.scroll is .Some(_) {
         if !turn(mut s) { return .None }

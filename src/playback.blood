@@ -19,25 +19,15 @@ fn play_command(clip: Clip, from: f32, w: u32, h: u32) -> Vec<str> {
 }
 
 /// Plays `clip` from `from` to the end of what the trim keeps, in frames of `w` by `h`.
-/// `turn` gets the time and the pixels of a new frame, or none. It runs the window once and returns whether to go on.
-fn play(clip: Clip, from: f32, w: u32, h: u32, turn: |f32, [u8]| -> bool)
+/// `turn` gets the time, the pixels of a new frame (or none), and how many milliseconds it may wait for input before the next frame can be due.
+/// It runs the window once and returns whether to go on.
+fn play(clip: Clip, from: f32, w: u32, h: u32, turn: |f32, [u8], u64| -> bool)
     needs { TraySys, std.sys.Clock, std.sys.Fs, std.sys.Process }
     fails { Failed, std.sys.IoError }
 {
     check_exists(clip.path)?
     if std.os.target() is .Linux {
         play_ffmpeg(play_command(clip, from, w, h), from, w.to_u64() * h.to_u64() * 4, turn)?
-    } else { play_native(clip, from, w, h) { at, pixels, _ => turn(at, pixels) }? }
-}
-
-/// Like `play`, but `turn` also gets for how many milliseconds it may wait for input before the next frame can be due.
-fn play_paced(clip: Clip, from: f32, w: u32, h: u32, turn: |f32, [u8], u64| -> bool)
-    needs { TraySys, std.sys.Clock, std.sys.Fs, std.sys.Process }
-    fails { Failed, std.sys.IoError }
-{
-    check_exists(clip.path)?
-    if std.os.target() is .Linux {
-        play_ffmpeg_paced(play_command(clip, from, w, h), from, w.to_u64() * h.to_u64() * 4, turn)?
     } else { play_native(clip, from, w, h, turn)? }
 }
 
@@ -56,14 +46,7 @@ fn play_native(clip: Clip, from: f32, w: u32, h: u32, turn: |f32, [u8], u64| -> 
 }
 
 /// Plays the frames of `size` bytes that `command` writes.
-fn play_ffmpeg(command: Vec<str>, from: f32, size: u64, turn: |f32, [u8]| -> bool)
-    needs { std.sys.Clock, std.sys.Process }
-    fails { Failed, std.sys.IoError }
-{
-    play_ffmpeg_paced(command, from, size) { at, pixels, _ => turn(at, pixels) }?
-}
-
-fn play_ffmpeg_paced(command: Vec<str>, from: f32, size: u64, turn: |f32, [u8], u64| -> bool)
+fn play_ffmpeg(command: Vec<str>, from: f32, size: u64, turn: |f32, [u8], u64| -> bool)
     needs { std.sys.Clock, std.sys.Process }
     fails { Failed, std.sys.IoError }
 {

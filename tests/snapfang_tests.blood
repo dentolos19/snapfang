@@ -305,15 +305,15 @@ test "a video goes on where it was paused, and anything the user does pauses it"
 test "every frame that FFmpeg writes is shown at its time" {
     provide { std.sys.Host } {
         let (shown, last): (str, f32) = ("", 0.0)
-        play_ffmpeg(["/bin/sh", "-c", "printf aaaabbbb; sleep 0.1; printf ccccd"], 2.0, 4) { at, pixels =>
+        play_ffmpeg(["/bin/sh", "-c", "printf aaaabbbb; sleep 0.1; printf ccccd"], 2.0, 4) { at, pixels, _ =>
             if !pixels.is_empty() { shown = "$shown${std.text.from_utf8_lossy(pixels)} "; last = at }
             true
         }?
         assert shown == "aaaa bbbb cccc " && (last - 2.0 - 2.0 / PLAY_RATE.to_f32()).abs() < 0.001
         let turns = 0u64
-        play_ffmpeg(["/bin/sh", "-c", "sleep 60"], 0.0, 4) { _, _ => turns += 1; turns < 3 }?
+        play_ffmpeg(["/bin/sh", "-c", "sleep 60"], 0.0, 4) { _, _, _ => turns += 1; turns < 3 }?
         assert turns == 3
-        let is_failed = try { play_ffmpeg(["/bin/sh", "-c", "exit 1"], 0.0, 4) { _, _ => true }?; false } catch { Failed { .. } => true, std.sys.IoError { .. } => false }
+        let is_failed = try { play_ffmpeg(["/bin/sh", "-c", "exit 1"], 0.0, 4) { _, _, _ => true }?; false } catch { Failed { .. } => true, std.sys.IoError { .. } => false }
         assert is_failed
     }
 }
@@ -344,7 +344,7 @@ test "the video commands end in the file, and FFmpeg's length is read" {
 }
 
 test "a video that cannot be read opens as a blank picture" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, TraySys } {
         let shot = open_video("/snapfang/gone.mp4")
         assert shot.image.w == 640u32 && shot.clip is .Some(clip) && clip.seconds == 0.0 && !clip.is_trimmed()
     }

@@ -194,6 +194,9 @@ pub struct State {
     is_unsaved: bool = false
     /// Whether the user may still choose a folder.
     is_picking_folder: bool = false
+    /// The screenshot tool and H.264 encoder found on Linux, once looked up.
+    capture_tool: str = ""
+    h264_encoder: str = ""
     /// Whether the settings are open, and which of `MODES` waits for new keys.
     is_configuring: bool = false
     learning: Option<u64> = .None
