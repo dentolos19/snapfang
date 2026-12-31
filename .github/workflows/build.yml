@@ -1,19 +1,26 @@
 name: App Build
-run-name: App Build (${{ inputs.environment }})
+run-name: App Build (${{ inputs.environment || 'preview' }})
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       environment:
         description: Environment
         type: choice
+        default: preview
         options:
           - preview
           - production
 permissions:
   contents: read
 concurrency:
-  group: Build-${{ inputs.environment }}
+  group: Build-${{ inputs.environment || 'preview' }}
   cancel-in-progress: false
+env:
+  # A push has no inputs.
+  ENVIRONMENT: ${{ inputs.environment || 'preview' }}
 jobs:
   prepare:
     name: Choose Release
@@ -42,7 +49,6 @@ jobs:
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
         env:
-          ENVIRONMENT: ${{ inputs.environment }}
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
 
@@ -115,7 +121,6 @@ jobs:
           gh release create "$TAG" dist/* --prerelease --target "$GITHUB_SHA" --title "Preview" \
             --notes "Built from $GITHUB_SHA. It may be unstable, and the next preview build replaces it. See [Releases]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY#releases) for how to install it."
         env:
-          ENVIRONMENT: ${{ inputs.environment }}
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}

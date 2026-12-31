@@ -115,7 +115,7 @@ The Linux packages need Ubuntu 24.04, Debian 13, or newer. The `.zip` and `.tar.
 
 The builds are not signed with a paid certificate, so macOS warns about them. Open the app once, then choose **Open Anyway** in System Settings under Privacy & Security.
 
-The `App Build` workflow makes them for the environment it is run with:
+The `App Build` workflow makes them. Every push to `main` runs it with `preview`, and it can be run by hand with either environment:
 
 - `preview`: Replaces the [preview release](https://github.com/dentolos19/snapfang/releases/tag/release/preview), which may be unstable.
 - `production`: Drafts `release/vX.Y.Z` for the version in `package.blood`. GitHub creates the tag once the draft is published. Raise the version there and in `macos/Info.plist` for the next release.
