@@ -409,6 +409,17 @@ int32_t snapfang_portal_shot(uint8_t *into, size_t into_len) {
     return 0;
 }
 
+void snapfang_portal_ask_screen(const uint8_t *token, size_t token_len) {
+    (void)token, (void)token_len;
+}
+
+int32_t snapfang_portal_screen(uint8_t *into, size_t into_len) {
+    (void)into, (void)into_len;
+    return 0;
+}
+
+void snapfang_portal_end_screen(void) {}
+
 // The system draws the title bar here.
 int32_t snapfang_frame_state(void) { return 0; }
 
