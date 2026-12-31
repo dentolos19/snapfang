@@ -35,6 +35,9 @@ const ABOUT: [str; 5] = [
 /// The shots in the filmstrip. Each one holds a full image in memory.
 const MAX_SHOTS: u64 = 8
 
+/// How many changes to a shot Undo can take back. Each one holds a copy of all marks.
+const MAX_UNDO: u64 = 50
+
 /// The height at which macOS centers its window buttons on the bar.
 const BAR_HEIGHT: f32 = 52.0
 /// macOS draws them on top of the content, up to here.
@@ -65,8 +68,35 @@ fn thumb_scale(img: image.Image) -> f32 { (THUMB_WIDTH / img.w.to_f32()).min(THU
 /// A copy of `img` for the filmstrip, sharp at two pixels per point.
 fn thumbnail(img: image.Image) -> image.Image fails { image.Error } {
     let scale = (thumb_scale(img) * 2.0).min(1.0)
-    let (w, h) = ((img.w.to_f32() * scale).round().max(1.0), (img.h.to_f32() * scale).round().max(1.0))
-    image.resize(img, w.to_u32(), h.to_u32())?
+    let (w, h) = ((img.w.to_f32() * scale).round().max(1.0).to_u32(), (img.h.to_f32() * scale).round().max(1.0).to_u32())
+    // Averages most of the pixels away first, and leaves twice the size for the slow and sharp way.
+    let side = std.num.min(img.w / w, img.h / h) / 8u32 * 4u32
+    if side == 0u32 { image.resize(img, w, h)? } else { image.resize(shrink(img, side.to_u64()), w, h)? }
+}
+
+/// `img` with each square of `side` pixels averaged into one. `side` is a multiple of 4. What is left at the edges goes.
+/// shortcut: clear pixels count with their color, weigh them by alpha when screenshots have soft edges.
+@overflow(wrap)
+fn shrink(img: image.Image, side: u64) -> image.Image {
+    let (w, h, row) = (img.w.to_u64() / side, img.h.to_u64() / side, img.w.to_u64() * 4)
+    let source = img.pixels.view_of()
+    let pixels: Vec<u8> = Vec.with_capacity(w * h * 4)
+    // Puts the same color of four pixels side by side, where `udot` adds them up.
+    let by_color = std.simd.u8x16.from_array([0u8, 4u8, 8u8, 12u8, 1u8, 5u8, 9u8, 13u8, 2u8, 6u8, 10u8, 14u8, 3u8, 7u8, 11u8, 15u8])
+    let (ones, count) = (std.simd.u8x16.splat(1u8), (side * side).to_u32())
+    for y in 0..h {
+        for x in 0..w {
+            let sum = std.simd.u32x4.splat(count / 2u32)
+            for line in y * side..(y + 1) * side {
+                let from = line * row + x * side * 4
+                for part in 0..side / 4 {
+                    sum = std.simd.u8x16.udot(sum, std.simd.u8x16.swizzle(std.simd.u8x16.load_slice(source, from + part * 16), by_color), ones)
+                }
+            }
+            for color in 0..4 { pixels.push((std.simd.u32x4.lane(sum, color) / count).to_u8()) }
+        }
+    }
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels }
 }
 
 /// The small copy of a shot, made the first time it is needed. A picture that is too large to scale down has none.
@@ -137,6 +167,8 @@ pub struct State {
     /// The current shot as the window knows it, and whether it still has to be uploaded.
     picture: ui.ImageId = ui.ImageId.none()
     is_stale: bool = false
+    /// The current shot as a file, once it was copied or saved, until its marks change.
+    png: Option<Vec<u8>> = .None
     tool: Tool = .Arrow
     color: u64 = 0
     /// The mark being drawn or typed.
@@ -160,6 +192,8 @@ pub struct State {
     home: str = ""
     /// Whether the settings still have to be saved and their keys registered.
     is_unsaved: bool = false
+    /// Whether the user may still choose a folder.
+    is_picking_folder: bool = false
     /// Whether the settings are open, and which of `MODES` waits for new keys.
     is_configuring: bool = false
     learning: Option<u64> = .None
@@ -253,6 +287,7 @@ fn State.open(mut s: State, i: u64) {
 
 fn State.show(mut s: State, i: u64) {
     s.current = i
+    s.png = .None
     s.is_stale = true
     s.is_frame_stale = false
     s.playhead = .None
@@ -275,8 +310,10 @@ fn State.release(mut s: State) {
 /// Keeps the marks as they are for Undo.
 fn State.remember(mut s: State) {
     s.deleted = .None
+    s.png = .None
     let marks = s.shots[s.current].marks.clone()
     s.shots[s.current].history.push(move marks)
+    if s.shots[s.current].history.len() > MAX_UNDO { let _ = s.shots[s.current].history.try_remove(0) }
 }
 
 fn State.move_selected(mut s: State, to: ui.canvas.Pt) {
@@ -284,6 +321,8 @@ fn State.move_selected(mut s: State, to: ui.canvas.Pt) {
     if to == from { return }
     if !s.is_moved { s.remember() }
     s.is_moved = true
+    // It may have been copied in the middle of a move.
+    s.png = .None
     s.grab = .Some(to)
     for p in mut s.shots[s.current].marks[i].points { p = ui.canvas.Pt.new(p.x + to.x - from.x, p.y + to.y - from.y) }
 }
@@ -332,6 +371,7 @@ pub fn State.undo(mut s: State) {
     if s.shots.is_empty() { return }
     s.release()
     if s.shots[s.current].history.try_pop() is .Some(marks) {
+        s.png = .None
         s.shots[s.current].marks = move marks
     } else if s.current > 0 {
         s.open(s.current - 1)
@@ -348,7 +388,13 @@ fn State.drag(mut s: State, to: ui.canvas.Pt) {
     let .Some(mark) = std.mem.replace(mut s.draft, .None) else { return }
     match mark.tool {
         .Text | .Select => {}
-        .Pen => mark.points.push(to)
+        // Until the end is a step away from the point before it, it only moves. So the line has few points and still ends at `to`.
+        .Pen => {
+            let (last, step) = (mark.points.len() - 1, (mark.width * 0.35).max(1.5))
+            let from = mark.points[if last > 0 { last - 1 } else { 0 }]
+            let (dx, dy) = (mark.points[last].x - from.x, mark.points[last].y - from.y)
+            if last > 0 && dx * dx + dy * dy < step * step { mark.points[last] = to } else { mark.points.push(to) }
+        }
         .Arrow | .Box | .Redact | .Crop => mark.points[1] = to
     }
     s.draft = .Some(move mark)
@@ -865,14 +911,11 @@ fn picture(s: State, mut v: ui.View<Msg>, shot: Shot) {
         for mark in shot.marks { extents.push(extent(mut v, mark)) }
         v.on_input { move e =>
             let at = ui.canvas.Pt.new((e.x / scale).max(0.0).min(w), (e.y / scale).max(0.0).min(h))
-            let found = mark_at(shot.marks.view_of(), extents.view_of(), at, REACH / scale)
             match e.kind {
-                .Down { button, .. } => if !(button is .Left) {
-                    right_click(e, .Picture(found))
-                } else if s.tool is .Select {
-                    .Send(.Grab { mark: found, at })
-                } else {
-                    .Send(.Down(at))
+                .Down { button, .. } => {
+                    if button is .Left && !(s.tool is .Select) { return .Send(.Down(at)) }
+                    let found = mark_at(shot.marks.view_of(), extents.view_of(), at, REACH / scale)
+                    if button is .Left { .Send(.Grab { mark: found, at }) } else { right_click(e, .Picture(found)) }
                 }
                 .Move => if s.grab is .Some(_) || (s.draft is .Some(mark) && !(mark.tool is .Text)) { .Send(.Drag(at)) } else { .Pass }
                 .Up { .. } | .Cancel => .Send(.Up)

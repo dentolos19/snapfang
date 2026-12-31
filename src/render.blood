@@ -29,42 +29,16 @@ fn extent<Msg>(mut v: ui.View<Msg>, m: Mark) -> ui.Rect {
     }
 }
 
+/// Each kind that draws strokes has a function of its own, because a canvas takes 70 KB of the stack.
 fn paint_mark<Msg>(mut v: ui.View<Msg>, m: Mark, size: ui.Size, scale: f32) {
     let r = m.bounds()
     let box = ui.Rect.new(r.x * scale, r.y * scale, r.w * scale, r.h * scale)
     let width = m.width * scale
-    let stroke = ui.canvas.StrokeStyle { width, ink: m.color, caps: ui.CAP_ROUND }
     match m.tool {
         .Select => {}
-        .Arrow => v.canvas("arrow", size) { mut c, _ =>
-            let from = scaled(m.points[0], scale)
-            let to = scaled(m.points[1], scale)
-            let dx = to.x - from.x
-            let dy = to.y - from.y
-            let length = (dx * dx + dy * dy).sqrt().max(0.001)
-            // Both barbs run back along the arrow and out to the side.
-            let barb = (width * 4.0).min(length * 0.5) / length
-            c.line(from, to, stroke)
-            c.line(to, ui.canvas.Pt.new(to.x - (dx + dy * 0.6) * barb, to.y - (dy - dx * 0.6) * barb), stroke)
-            c.line(to, ui.canvas.Pt.new(to.x - (dx - dy * 0.6) * barb, to.y - (dy + dx * 0.6) * barb), stroke)
-        }
+        .Arrow => paint_arrow(mut v, m, size, scale)
         .Box => paint_box(mut v, box, ui.Style { border_w: width, border: .Some(m.color), radius: width })
-        .Pen => {
-            // One canvas holds at most 256 strokes.
-            let last = m.points.len() - 1
-            // A click without a drag is a line from the point to itself, which draws a dot.
-            let lines = if last == 0 { 1 } else { last }
-            for part in 0..(lines + 255) / 256 {
-                v.stack_ix(part, ui.Box.fill()) { mut v =>
-                    v.canvas("pen", size) { mut c, _ =>
-                        for i in part * 256..std.num.min((part + 1) * 256, lines) {
-                            let next = std.num.min(i + 1, last)
-                            c.line(scaled(m.points[i], scale), scaled(m.points[next], scale), stroke)
-                        }
-                    }
-                }
-            }
-        }
+        .Pen => paint_pen(mut v, m, size, scale)
         // In the filmstrip text is too small to draw.
         .Text => if width >= 0.5 { place(mut v, box.x, box.y) { mut v =>
             let id = v.style(ui.Style { font: ui.Font.sized(width * 6.0, ui.FACE_SEMIBOLD), color: .Some(m.color) })
@@ -72,33 +46,75 @@ fn paint_mark<Msg>(mut v: ui.View<Msg>, m: Mark, size: ui.Size, scale: f32) {
         } }
         // A solid box, because blurred or pixelated text can be recovered.
         .Redact => paint_box(mut v, box, ui.Style { bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 1.0)) })
-        .Crop => {
-            // Darkens what the crop removes: above, below, left, and right of it.
-            let shade = ui.Style { bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.55)) }
-            v.stack("above", ui.Box.fill()) { mut v => paint_box(mut v, ui.Rect.new(0.0, 0.0, size.w, box.y), shade) }
-            v.stack("below", ui.Box.fill()) { mut v =>
-                paint_box(mut v, ui.Rect.new(0.0, box.bottom(), size.w, size.h - box.bottom()), shade)
-            }
-            v.stack("left", ui.Box.fill()) { mut v => paint_box(mut v, ui.Rect.new(0.0, box.y, box.x, box.h), shade) }
-            v.stack("right", ui.Box.fill()) { mut v =>
-                paint_box(mut v, ui.Rect.new(box.right(), box.y, size.w - box.right(), box.h), shade)
-            }
-            v.stack("edge", ui.Box.fill()) { mut v =>
-                paint_box(mut v, box, ui.Style { border_w: 1.0, border: .Some(m.color) })
-            }
-            v.stack("corners", ui.Box.fill()) { mut v =>
-                place(mut v, box.x, box.y) { mut v => brackets(mut v, ui.Size { w: box.w, h: box.h }, m.color) }
-            }
-            // The same rounding as `crop`, so the label is the size of the result.
-            let (w, h) = (r.right().round() - r.x.round(), r.bottom().round() - r.y.round())
-            let label = "${m.text}${w.to_u64()} × ${h.to_u64()}"
-            let label_w = v.measure_text(label, ui.Font.sized(TAG_FONT, ui.FACE_MEDIUM)) + TAG_PAD * 2.0
-            // Above the selection, or inside it when it touches the top.
-            let y = if box.y >= TAG_HEIGHT + 8.0 { box.y - TAG_HEIGHT - 8.0 } else { box.y + 8.0 }
-            v.stack("size", ui.Box.fill()) { mut v =>
-                place(mut v, box.x.min(size.w - label_w).max(0.0), y) { mut v => tag(mut v, "tag", label, m.color) }
+        .Crop => paint_crop(mut v, m, size, r, box)
+    }
+}
+
+fn stroke_of(m: Mark, scale: f32) -> ui.canvas.StrokeStyle { ui.canvas.StrokeStyle { width: m.width * scale, ink: m.color, caps: ui.CAP_ROUND } }
+
+@inline(never)
+fn paint_arrow<Msg>(mut v: ui.View<Msg>, m: Mark, size: ui.Size, scale: f32) {
+    let stroke = stroke_of(m, scale)
+    v.canvas("arrow", size) { mut c, _ =>
+        let from = scaled(m.points[0], scale)
+        let to = scaled(m.points[1], scale)
+        let dx = to.x - from.x
+        let dy = to.y - from.y
+        let length = (dx * dx + dy * dy).sqrt().max(0.001)
+        // Both barbs run back along the arrow and out to the side.
+        let barb = (stroke.width * 4.0).min(length * 0.5) / length
+        c.line(from, to, stroke)
+        c.line(to, ui.canvas.Pt.new(to.x - (dx + dy * 0.6) * barb, to.y - (dy - dx * 0.6) * barb), stroke)
+        c.line(to, ui.canvas.Pt.new(to.x - (dx - dy * 0.6) * barb, to.y - (dy + dx * 0.6) * barb), stroke)
+    }
+}
+
+@inline(never)
+fn paint_pen<Msg>(mut v: ui.View<Msg>, m: Mark, size: ui.Size, scale: f32) {
+    let stroke = stroke_of(m, scale)
+    // One canvas holds at most 256 strokes.
+    let last = m.points.len() - 1
+    // A click without a drag is a line from the point to itself, which draws a dot.
+    let lines = if last == 0 { 1 } else { last }
+    for part in 0..(lines + 255) / 256 {
+        v.stack_ix(part, ui.Box.fill()) { mut v =>
+            v.canvas("pen", size) { mut c, _ =>
+                for i in part * 256..std.num.min((part + 1) * 256, lines) {
+                    let next = std.num.min(i + 1, last)
+                    c.line(scaled(m.points[i], scale), scaled(m.points[next], scale), stroke)
+                }
             }
         }
+    }
+}
+
+/// `r` is the part to keep in image pixels, and `box` is where that shows.
+@inline(never)
+fn paint_crop<Msg>(mut v: ui.View<Msg>, m: Mark, size: ui.Size, r: ui.Rect, box: ui.Rect) {
+    // Darkens what the crop removes: above, below, left, and right of it.
+    let shade = ui.Style { bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.55)) }
+    v.stack("above", ui.Box.fill()) { mut v => paint_box(mut v, ui.Rect.new(0.0, 0.0, size.w, box.y), shade) }
+    v.stack("below", ui.Box.fill()) { mut v =>
+        paint_box(mut v, ui.Rect.new(0.0, box.bottom(), size.w, size.h - box.bottom()), shade)
+    }
+    v.stack("left", ui.Box.fill()) { mut v => paint_box(mut v, ui.Rect.new(0.0, box.y, box.x, box.h), shade) }
+    v.stack("right", ui.Box.fill()) { mut v =>
+        paint_box(mut v, ui.Rect.new(box.right(), box.y, size.w - box.right(), box.h), shade)
+    }
+    v.stack("edge", ui.Box.fill()) { mut v =>
+        paint_box(mut v, box, ui.Style { border_w: 1.0, border: .Some(m.color) })
+    }
+    v.stack("corners", ui.Box.fill()) { mut v =>
+        place(mut v, box.x, box.y) { mut v => brackets(mut v, ui.Size { w: box.w, h: box.h }, m.color) }
+    }
+    // The same rounding as `crop`, so the label is the size of the result.
+    let (w, h) = (r.right().round() - r.x.round(), r.bottom().round() - r.y.round())
+    let label = "${m.text}${w.to_u64()} × ${h.to_u64()}"
+    let label_w = v.measure_text(label, ui.Font.sized(TAG_FONT, ui.FACE_MEDIUM)) + TAG_PAD * 2.0
+    // Above the selection, or inside it when it touches the top.
+    let y = if box.y >= TAG_HEIGHT + 8.0 { box.y - TAG_HEIGHT - 8.0 } else { box.y + 8.0 }
+    v.stack("size", ui.Box.fill()) { mut v =>
+        place(mut v, box.x.min(size.w - label_w).max(0.0), y) { mut v => tag(mut v, "tag", label, m.color) }
     }
 }
 
@@ -109,6 +125,23 @@ pub fn paint<Msg>(mut v: ui.View<Msg>, picture: ui.ImageId, size: ui.Size, marks
     v.image("picture", size, picture)
     for i in 0..marks.len() {
         v.stack_ix(i, ui.Box.fill()) { mut v => paint_mark(mut v, marks[i], size, scale) }
+    }
+}
+
+/// Swaps red and blue in every pixel.
+@overflow(wrap)
+fn bgra_to_rgba(mut pixels: [u8]) {
+    let order = std.simd.u8x16.from_array([2u8, 1u8, 0u8, 3u8, 6u8, 5u8, 4u8, 7u8, 10u8, 9u8, 8u8, 11u8, 14u8, 13u8, 12u8, 15u8])
+    let at: u64 = 0
+    while at + 16 <= pixels.len() {
+        std.simd.u8x16.store_slice(std.simd.u8x16.swizzle(std.simd.u8x16.load_slice(pixels, at), order), mut pixels, at)
+        at += 16
+    }
+    while at + 4 <= pixels.len() {
+        let blue = pixels[at]
+        pixels[at] = pixels[at + 2]
+        pixels[at + 2] = blue
+        at += 4
     }
 }
 
@@ -142,10 +175,7 @@ pub fn render(shot: Shot) -> image.Image needs { ui.WindowHost } fails { Failed 
         fail Failed { message: "The marks could not be drawn at full size." }
     }
     // The GPU hands back blue first.
-    for i in 0..w * h {
-        let blue = pixels[i * 4]
-        pixels[i * 4] = pixels[i * 4 + 2]
-        pixels[i * 4 + 2] = blue
-    }
+    let into = pixels.slice_mut(0, w * h * 4)
+    bgra_to_rgba(mut into)
     image.Image { w: img.w, h: img.h, pixels: move pixels }
 }

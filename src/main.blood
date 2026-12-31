@@ -47,9 +47,9 @@ fn turn<S, Msg: std.Clone + std.Storable>(
     update: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg>,
 ) -> Turn needs { ui.WindowHost } {
     paint_window(mut window, mut scene, s, draw)
-    let events = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
-    let into = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 16)
-    let is_open = window.poll_inputs_with(wait_ms, mut into, mut scene, mut s, ui.OutlineText { advance: 8.5 }, draw, update)
+    // On the stack, because this runs many times a second.
+    let events: [ui.engine.HostEvent; 16] = [ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }; 16]
+    let is_open = window.poll_inputs_with(wait_ms, mut events, mut scene, mut s, ui.OutlineText { advance: 8.5 }, draw, update)
     let is_reopened = false
     let done: Option<ui.engine.HostEvent> = .None
     for i in 0..events.len() {
@@ -70,7 +70,7 @@ fn show(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State) needs { u
     let _ = window.set_dock_icon_visible(true)
     window.set_visible(true)
     // Linux drops what is drawn in a hidden window.
-    scene.invalidate()
+    if std.os.target() is .Linux { scene.invalidate() }
     s.is_visible = true
 }
 
@@ -82,14 +82,19 @@ fn retreat(mut window: ui.Window, mut s: State) needs { ui.WindowHost } {
     s.close_settings()
 }
 
+/// How long the main window may wait for input. Input itself always ends the wait at once.
+fn State.rest_ms(s: State, os: std.os.Os) -> u64 {
+    // A recorder, a page, a trim, or a video is looked after between two steps.
+    if s.is_busy() || s.is_playing { return 12 }
+    if s.is_frame_stale { return 16 }
+    // The tray and the keys of the desktop do not end the wait on Linux.
+    if os is .Linux { return if !s.hotkeys.is_empty() { 16 } else if s.is_visible { 50 } else { 100 } }
+    if s.is_visible { 500 } else { 1000 }
+}
+
 /// Runs the main window and the tray once. Returns whether the app goes on.
 fn step(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State) -> bool needs { TraySys, ui.WindowHost } {
-    // Nobody sees a hidden window, so it can rest longer. Keys still wake it at once,
-    // except those of X11, which come through the tray.
-    let wait_ms: u64 = if s.is_visible || s.recording is .Some(_) || s.scroll is .Some(_) {
-        12
-    } else if std.os.target() is .Linux && !s.hotkeys.is_empty() { 16 } else { 100 }
-    step_within(mut window, mut scene, mut s, wait_ms)
+    step_within(mut window, mut scene, mut s, if scene.wants_frame() { 12 } else { s.rest_ms(std.os.target()) })
 }
 
 /// Like `step`, but waits up to `wait_ms` for input. With 0 it only handles what is already there.
@@ -283,7 +288,7 @@ fn notify(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, display
     let _ = turn(mut popup, 0, mut panel, mut s, draw_popup, update)
     popup.set_visible(true)
     // Linux drops what is drawn in a hidden window.
-    panel.invalidate()
+    if std.os.target() is .Linux { panel.invalidate() }
     let shown = std.time.Timer.start()
     while popup.is_open() && s.request is .None && shown.elapsed_ms() < POPUP_MS {
         if !step_within(mut window, mut scene, mut s, 0) { return false }
@@ -377,7 +382,8 @@ fn open_shot_outside(mut s: State) needs { std.sys.Fs, std.sys.Process } {
 fn crop_shot(mut s: State, area: ui.Rect) needs { ui.WindowHost } {
     let .Some(shot) = s.shot() else { return }
     try {
-        if crop(render(shot)?, area) is .Some(img) { s.add_crop(Shot { image: move img }) }
+        let cut = if shot.marks.is_empty() { crop(shot.image, area) } else { crop(render(shot)?, area) }
+        if move cut is .Some(img) { s.add_crop(Shot { image: move img }) }
     } catch { Failed { message } => s.notice = message }
 }
 
@@ -393,7 +399,10 @@ fn export(mut s: State, to: Output) -> bool
     if shot.clip is .Some(_) { return false }
     let is_done = false
     s.notice = try {
-        let png = image.png_encode(render(shot)?)?
+        if s.png is .None {
+            s.png = .Some(if shot.marks.is_empty() { image.png_encode(shot.image)? } else { image.png_encode(render(shot)?)? })
+        }
+        let .Some(png) = s.png else { return false }
         let text = "$COPIED to the clipboard."
         // Goes first, because the file is there to stay even when copying fails.
         if !(to is .Copy) {
@@ -489,8 +498,10 @@ fn upload_pictures(mut window: ui.Window, mut s: State) needs { ui.WindowHost } 
         s.shots[i].thumb = thumb
     }
     let .Some(shot) = s.shot() else { return }
-    let picture = window.upload_image(shot.image.pixels.view_of(), shot.image.w.to_u64(), shot.image.h.to_u64())
-    window.release_image(s.picture)
+    // Keeps its place in the window, which draws into the same texture when the size stays the same.
+    let picture = window.replace_image(s.picture, shot.image.pixels.view_of(), shot.image.w.to_u64(), shot.image.h.to_u64())
+    // A picture that is too large would leave the last one there.
+    if picture.is_none() { window.release_image(s.picture) }
     s.picture = picture
 }
 
@@ -636,7 +647,7 @@ fn run(start: Option<Request>)
             .Trim => if !trim_shot(mut window, mut scene, mut s) { return }
             .Show => show(mut window, mut scene, mut s)
             .Keys => change_desktop_keys(mut s)
-            .Folder => TraySys.ask_folder(s.folder())
+            .Folder => { TraySys.ask_folder(s.folder()); s.is_picking_folder = true }
             // Nobody waits for this screenshot, so the first one that fails says why.
             .Allow => {
                 if !allow_shots(mut window, mut scene, mut s) { return }

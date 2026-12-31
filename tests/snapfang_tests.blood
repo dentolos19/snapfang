@@ -939,3 +939,157 @@ test "only macOS skips hiding for stills, and every system waits before recordin
     assert needs_hide_wait(true)
     assert needs_hide_wait(false) == !(std.os.target() is .MacOs)
 }
+
+test "red and blue trade places in every pixel, however many there are" {
+    for count in 0..10 {
+        let pixels: Vec<u8> = [(i + 1).to_u8() for i in 0..count * 4]
+        let into = pixels.slice_mut(0, count * 4)
+        bgra_to_rgba(mut into)
+        for i in 0..count {
+            let first = (i * 4).to_u8()
+            assert pixels[i * 4..i * 4 + 4] == [first + 3u8, first + 2u8, first + 1u8, first + 4u8]
+        }
+    }
+}
+
+test "a pen line keeps few points and still ends where the pointer does" {
+    let s = State { tool: .Pen }
+    s.add_shot(Shot { image: sample(400, 300) })
+    s.draft = .Some(Mark { tool: .Pen, points: [ui.canvas.Pt.new(0.0, 10.0)], color: color_at(0), width: 10.0 })
+    // A quarter of a pixel at a time, to 100.25.
+    for i in 1..402 { s.drag(ui.canvas.Pt.new(i.to_f32() * 0.25, 10.0)) }
+    let .Some(pen) = s.draft else { assert false; return }
+    let last = pen.points.len() - 1
+    assert pen.points[0].x == 0.0 && pen.points[last] == ui.canvas.Pt.new(100.25, 10.0)
+    assert last > 20 && last < 32
+    // Points that are far apart all stay, and so does the way back over the same line.
+    for x in [150.0f32, 200.0f32, 150.0f32] { s.drag(ui.canvas.Pt.new(x, 10.0)) }
+    let .Some(turned) = s.draft else { assert false; return }
+    let end = turned.points.len()
+    assert [turned.points[i].x for i in end - 3..end] == [150.0f32, 200.0f32, 150.0f32]
+}
+
+test "Undo takes back the last fifty changes and no more" {
+    let s = State {}
+    s.add_shot(Shot { image: sample(400, 300) })
+    for i in 0..MAX_UNDO + 5 {
+        s.draft = .Some(mark(.Box, 0.0, 0.0, 10.0 + i.to_f32(), 10.0))
+        s.commit()
+    }
+    assert s.shots[0].marks.len() == MAX_UNDO + 5 && s.shots[0].history.len() == MAX_UNDO
+    for _ in 0..MAX_UNDO { s.undo() }
+    assert s.shots[0].marks.len() == 5 && !s.can_undo()
+}
+
+test "a screenshot is encoded once, and again after its marks change" {
+    provide { std.sys.Host, TraySys, ui.WindowHost } {
+        provide { std.sys.Clock.Test, std.sys.MemFs } {
+            let s = State { home: "/home/me" }
+            s.add_shot(Shot { image: sample(400, 300) })
+            assert s.png is .None && export(mut s, .Save)
+            let .Some(plain) = s.png.clone() else { assert false; return }
+            assert std.sys.Fs.read(s.shots[0].files[0])? == plain
+            let file = image.decode(plain, image.Caps { max_pixels: image.MAX_RASTER_PIXELS })?
+            assert file.w == 400u32 && file.h == 300u32 && pixel(file, 7, 9) == (7u8, 9u8, 200u8)
+            // Saved again as it is, it takes the file that is there.
+            s.png = .Some([1u8, 2u8])
+            assert export(mut s, .Save) && std.sys.Fs.read(s.shots[0].files[1])? == [1u8, 2u8]
+
+            s.draft = .Some(mark(.Redact, 0.0, 0.0, 50.0, 50.0))
+            s.commit()
+            assert s.png is .None && export(mut s, .Save) && s.png is .Some(marked) && marked != plain
+            // Copied in the middle of a move, it still changes with the rest of the move.
+            s.selected = .Some(0)
+            for x in [20.0f32, 40.0f32] {
+                s.grab = .Some(ui.canvas.Pt.new(10.0, 10.0))
+                s.png = .Some([1u8])
+                s.move_selected(ui.canvas.Pt.new(x, 10.0))
+                assert s.png is .None
+            }
+            s.color = 3
+            s.png = .Some([1u8])
+            s.recolor_selected()
+            assert s.png is .None
+            s.png = .Some([1u8])
+            s.delete_selected()
+            assert s.png is .None
+            s.png = .Some([1u8])
+            s.undo()
+            assert s.png is .None
+            s.png = .Some([1u8])
+            s.add_shot(Shot { image: sample(20, 10) })
+            assert s.png is .None
+        }
+    }
+}
+
+test "a small copy of a large image shows the same as a slow one" {
+    // Halves, so that a shift or a swapped color shows.
+    for (w, h) in [(2883u64, 1801u64), (1000u64, 5001u64), (840u64, 600u64)] {
+        let pixels: Vec<u8> = Vec.with_capacity(w * h * 4)
+        for y in 0..h { for x in 0..w { pixels.push_bytes([if x * 2 < w { 240u8 } else { 20u8 }, if y * 2 < h { 200u8 } else { 40u8 }, (x * 255 / w).to_u8(), 255u8]) } }
+        let img = image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels }
+        let fast = thumbnail(img)?
+        let slow = image.resize(img, fast.w, fast.h)?
+        let total = 0u64
+        for i in 0..fast.pixels.len() { total += (fast.pixels[i].to_i64() - slow.pixels[i].to_i64()).abs().to_u64() }
+        assert total / fast.pixels.len() < 2
+        assert pixel(fast, 2, 2).0 > 230u8 && pixel(fast, fast.w.to_u64() - 3, 2).0 < 30u8
+    }
+    let even = shrink(image.Image { w: 9u32, h: 8u32, pixels: Vec.filled(9 * 8 * 4, 77u8) }, 4)
+    assert even.w == 2u32 && even.h == 2u32 && even.pixels == Vec.filled(16, 77u8)
+}
+
+test "the window rests while nothing happens, and never while something runs" {
+    for os in [std.os.Os.MacOs, std.os.Os.Linux] {
+        for is_visible in [true, false] {
+            let s = State { is_visible }
+            assert s.rest_ms(os) >= 50
+            s.is_playing = true
+            assert s.rest_ms(os) == 12
+            s.is_playing = false
+            s.is_trimming = true
+            assert s.rest_ms(os) == 12
+            s.is_trimming = false
+            s.recording = .Some(1)
+            assert s.rest_ms(os) == 12
+            s.recording = .None
+            s.is_frame_stale = true
+            assert s.rest_ms(os) == 16
+        }
+    }
+    // The keys of X11 and Wayland come through the tray.
+    assert (State { hotkeys: [.Region], is_visible: false }).rest_ms(.Linux) == 16
+    assert (State { hotkeys: [.Region], is_visible: false }).rest_ms(.MacOs) == 1000
+    provide { ui.WindowHost } {
+        let s = State {}
+        s.add_shot(Shot { image: sample(400, 300) })
+        let window = ui.Window.open(1080.0, 740.0, "", .Dark, ui.SurfaceMode.Headless {})
+        let scene = ui.Scene.new<Msg>(1080.0, 740.0)
+        for _ in 0..3 { frame(mut scene, mut window, s) }
+        assert !scene.wants_frame()
+        window.close()
+    }
+}
+
+test "every shot takes the same place in the window, and one that is too large leaves it empty" {
+    provide { ui.WindowHost } {
+        let s = State {}
+        let window = ui.Window.open(1080.0, 740.0, "", .Dark, ui.SurfaceMode.Headless {})
+        s.add_shot(Shot { image: sample(400, 300) })
+        upload_pictures(mut window, mut s)
+        let first = s.picture
+        for (w, h) in [(400u64, 300u64), (90u64, 500u64)] {
+            s.add_shot(Shot { image: sample(w, h) })
+            upload_pictures(mut window, mut s)
+            assert !s.picture.is_none() && s.picture == first
+        }
+        s.add_shot(Shot { image: sample(20000, 1) })
+        upload_pictures(mut window, mut s)
+        assert s.picture.is_none()
+        s.open(0)
+        upload_pictures(mut window, mut s)
+        assert !s.picture.is_none()
+        window.close()
+    }
+}

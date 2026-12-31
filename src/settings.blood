@@ -203,9 +203,13 @@ fn State.hear(mut s: State, os: std.os.Os, request: Request) {
 
 /// Takes the folder that the user chose since the last time. Returns whether there is an answer.
 fn State.take_folder(mut s: State) -> bool needs { TraySys } {
-    let into: Vec<u8> = Vec.filled(4096, 0u8)
-    let len = { let space = into.slice_mut(0, 4096); TraySys.folder(mut space) }
+    if !s.is_picking_folder { return false }
+    // Linux does not say when the user cancels, and macOS has asked by now.
+    if !(std.os.target() is .Linux) { s.is_picking_folder = false }
+    let into: [u8; 4096] = [0u8; 4096]
+    let len = TraySys.folder(mut into)
     if len < 0 { return false }
+    s.is_picking_folder = false
     s.hear_folder(into[0..len.to_u64()])
     true
 }

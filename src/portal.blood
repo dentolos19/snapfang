@@ -59,8 +59,10 @@ fn change_desktop_keys(mut s: State) needs { TraySys, std.sys.Env } {
 
 /// Takes the keys that the desktop gave since the last time. Returns whether anything changed.
 fn State.take_desktop_keys(mut s: State) -> bool needs { TraySys } {
-    let into: Vec<u8> = Vec.filled(1024, 0u8)
-    let len = { let space = into.slice_mut(0, 1024); TraySys.portal_keys(mut space) }
+    // Only a desktop on Wayland gives any.
+    if !(std.os.target() is .Linux) || s.has_keys { return false }
+    let into: [u8; 1024] = [0u8; 1024]
+    let len = TraySys.portal_keys(mut into)
     if len == -1 { return false }
     let text = if len > 0 { std.text.from_utf8_slice(into[0..len.to_u64()]) catch { std.Malformed { .. } => return false } } else { "" }
     s.hear_desktop(len, text)
