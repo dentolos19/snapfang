@@ -6,23 +6,30 @@ const COPIED: str = "Copied"
 
 /// Copies `png` to the clipboard.
 pub fn copy_png(png: Vec<u8>)
-    needs { TraySys, std.sys.Env, std.sys.Fs, std.sys.Process }
-    fails { Failed, std.sys.IoError }
+    needs { TraySys, std.sys.Env, std.sys.Process }
+    fails { Failed }
 {
     if !(std.os.target() is .Linux) {
         if TraySys.copy_png(png.view_of()) == 0 { fail Failed { message: "The screenshot could not be copied." } }
         return
     }
-    let dir = std.r#test.TempDir.with_prefix("snapfang")?
-    defer dir.close_quiet()
-    let path = std.path.join(dir.path(), "copy.png")
-    std.sys.Fs.write_atomic(path, png)?
-    // Both tools stay behind to serve the clipboard, so they must not hold on to our output pipes.
-    let script = r#"if [ -n "$WAYLAND_DISPLAY" ]; then wl-copy --type image/png < "$1"; else xclip -selection clipboard -t image/png -i "$1"; fi > /dev/null 2>&1"#
-    let output = std.sys.Process.run_status(std.sys.argv_command(["/bin/sh", "-c", script, "sh", path]))?
-    if !(output.status is .Code { code: 0 }) {
-        fail Failed { message: "Install wl-clipboard (Wayland) or xclip (X11) to copy screenshots." }
+    let tool: Vec<str> = if (std.sys.Env.var("WAYLAND_DISPLAY") ?? "").is_empty() {
+        ["xclip", "-selection", "clipboard", "-t", "image/png", "-i"]
+    } else {
+        ["wl-copy", "--type", "image/png"]
     }
+    if !is_piped(tool, png) { fail Failed { message: "Install wl-clipboard (Wayland) or xclip (X11) to copy screenshots." } }
+}
+
+/// Gives `bytes` to a command and returns whether it took them.
+fn is_piped(command: Vec<str>, bytes: [u8]) -> bool needs { std.sys.Process } {
+    // The tools of the clipboard stay behind to serve it, so they must not hold on to pipes that we wait for.
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: false }
+    try {
+        let child = std.sys.spawn_io(std.sys.argv_command(command), options)?
+        let is_written = try { child.write_all(bytes)?; true } catch { std.sys.IoError { .. } => false }
+        child.close_exit()? is .Code { code: 0 } && is_written
+    } catch { std.sys.IoError { .. } => false }
 }
 
 /// The longest name of a folder that fits into the settings and beside the buttons of the bar.

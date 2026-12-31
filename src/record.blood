@@ -168,14 +168,17 @@ fn is_reading(mut child: std.sys.PipeChild) -> bool needs { std.sys.Process } {
 
 /// Records into `folder` until the user stops it, and returns the path of the video.
 /// `turn` runs the window once and returns whether to go on. A `screen` that the desktop shares counts `area` in its own pixels.
-pub fn record(folder: str, area: Option<ui.Rect>, screen: Option<SharedScreen>, turn: |u64| -> bool) -> str
+/// A `cached_encoder` from `available_h264_encoder` saves asking again.
+pub fn record(folder: str, area: Option<ui.Rect>, screen: Option<SharedScreen>, cached_encoder: str = "", turn: |u64| -> bool) -> str
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process }
     fails { Failed, std.sys.IoError }
 {
     let path = new_path(folder, if std.os.target() is .MacOs { "mov" } else { "mp4" })?
     let argv = if screen is .Some(shared) { shared_command(shared, area, path) } else {
         let tool = recorder()?
-        let encoder = if tool == "ffmpeg" || tool == "wf-recorder" { available_h264_encoder() } else { "libx264" }
+        let encoder = if !cached_encoder.is_empty() { cached_encoder.clone() } else if tool == "ffmpeg" || tool == "wf-recorder" {
+            available_h264_encoder()
+        } else { "libx264" }
         record_command(std.os.target(), tool, encoder, area, path)
     }
     let command = std.sys.argv_command(argv)

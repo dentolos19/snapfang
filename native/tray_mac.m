@@ -69,6 +69,8 @@ int32_t snapfang_tray_is_shown(void) {
 }
 
 static NSImage *logo(void) {
+    static NSImage *image;
+    if (image) return image;
     NSBitmapImageRep *pixels = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
                                                                        pixelsWide:TRAY_ICON_SIZE
                                                                        pixelsHigh:TRAY_ICON_SIZE
@@ -85,7 +87,7 @@ static NSImage *logo(void) {
         pixel[3] = (uint8_t)(tray_pixel(i % TRAY_ICON_SIZE, i / TRAY_ICON_SIZE, 0) >> 24);
     }
     // Two pixels for each point, as on a Retina display.
-    NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(TRAY_ICON_SIZE / 2, TRAY_ICON_SIZE / 2)];
+    image = [[NSImage alloc] initWithSize:NSMakeSize(TRAY_ICON_SIZE / 2, TRAY_ICON_SIZE / 2)];
     [image addRepresentation:pixels];
     image.template = YES;
     image.accessibilityDescription = @"Snapfang";
@@ -161,61 +163,122 @@ static SCDisplay *display_at(NSArray<SCDisplay *> *displays, CGRect area) {
     return displays.firstObject;
 }
 
+// A display as the system captures it, and how many pixels one of its points is.
+API_AVAILABLE(macos(14.0))
+@interface SnapfangSource : NSObject {
+@public
+    SCContentFilter *filter;
+    CGSize size;
+    double scale;
+}
+@end
+@implementation SnapfangSource
+@end
+
+API_AVAILABLE(macos(14.0))
+static SnapfangSource *find_source(CGRect area, bool exclude_self) {
+    // The answer comes on another thread, so waiting here blocks nothing it needs.
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    __block SCShareableContent *content;
+    [SCShareableContent getShareableContentExcludingDesktopWindows:NO
+                                               onScreenWindowsOnly:YES
+                                                 completionHandler:^(SCShareableContent *found, NSError *error) {
+        if (!error) content = found;
+        dispatch_semaphore_signal(done);
+    }];
+    // Also ends here when the user has not allowed screen recording.
+    if (!wait_for(done) || !content) return nil;
+    SCDisplay *display = display_at(content.displays, area);
+    if (!display) return nil;
+
+    SnapfangSource *source = [SnapfangSource new];
+    source->size = CGSizeMake(display.width, display.height);
+    source->scale = 1.0;
+    for (NSScreen *screen in NSScreen.screens) {
+        if (((NSNumber *)screen.deviceDescription[@"NSScreenNumber"]).unsignedIntValue == display.displayID) source->scale = screen.backingScaleFactor;
+    }
+    NSMutableArray<SCRunningApplication *> *excluded = [NSMutableArray new];
+    for (SCRunningApplication *app in content.applications) {
+        if (exclude_self && app.processID == getpid()) [excluded addObject:app];
+    }
+    source->filter = [[SCContentFilter alloc] initWithDisplay:display excludingApplications:excluded exceptingWindows:@[]];
+    return source;
+}
+
+// Keeps a picture of `w` by `h` pixels. `part` is in points of the display, and empty for all of it.
+API_AVAILABLE(macos(14.0))
+static bool take_picture(SnapfangSource *source, CGRect part, size_t w, size_t h) {
+    SCStreamConfiguration *config = [SCStreamConfiguration new];
+    if (!CGRectIsEmpty(part)) config.sourceRect = part;
+    config.width = w;
+    config.height = h;
+    config.showsCursor = NO;
+    config.pixelFormat = kCVPixelFormatType_32BGRA;
+    config.colorSpaceName = kCGColorSpaceSRGB;
+    config.scalesToFit = NO;
+
+    dispatch_semaphore_t taken = dispatch_semaphore_create(0);
+    // An object, so that a picture that comes after the wait is still released.
+    __block id picture;
+    [SCScreenshotManager captureImageWithFilter:source->filter
+                                  configuration:config
+                              completionHandler:^(CGImageRef image, NSError *error) {
+        if (!error) picture = (__bridge id)image;
+        dispatch_semaphore_signal(taken);
+    }];
+    if (!wait_for(taken) || !picture) return false;
+    captured_image = (CGImageRef)CFBridgingRetain(picture);
+    return true;
+}
+
+static void drop_picture(CGImageRef *kept) {
+    CGImageRelease(*kept);
+    *kept = NULL;
+}
+
 int32_t snapfang_capture_take(int32_t x, int32_t y, int32_t w, int32_t h, int32_t exclude_self, int32_t *out_w, int32_t *out_h) {
-    CGImageRelease(captured_image);
-    captured_image = NULL;
+    drop_picture(&captured_image);
     if (@available(macOS 14.0, *)) {
         @autoreleasepool {
-            // Both answers come on another thread, so waiting here blocks nothing they need.
-            dispatch_semaphore_t done = dispatch_semaphore_create(0);
-            __block SCShareableContent *content;
-            [SCShareableContent getShareableContentExcludingDesktopWindows:NO
-                                                       onScreenWindowsOnly:YES
-                                                         completionHandler:^(SCShareableContent *found, NSError *error) {
-                if (!error) content = found;
-                dispatch_semaphore_signal(done);
-            }];
-            // Also ends here when the user has not allowed screen recording.
-            if (!wait_for(done) || !content) return -1;
-            SCDisplay *display = display_at(content.displays, CGRectMake(x, y, w, h));
-            if (!display) return -1;
-
-            double scale = 1.0;
-            for (NSScreen *screen in NSScreen.screens) {
-                if (((NSNumber *)screen.deviceDescription[@"NSScreenNumber"]).unsignedIntValue == display.displayID) scale = screen.backingScaleFactor;
-            }
-            NSMutableArray<SCRunningApplication *> *excluded = [NSMutableArray new];
-            for (SCRunningApplication *app in content.applications) {
-                if (exclude_self && app.processID == getpid()) [excluded addObject:app];
-            }
-            SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingApplications:excluded exceptingWindows:@[]];
-            SCStreamConfiguration *config = [SCStreamConfiguration new];
-            config.width = (size_t)llround((double)display.width * scale);
-            config.height = (size_t)llround((double)display.height * scale);
-            config.showsCursor = NO;
-            config.pixelFormat = kCVPixelFormatType_32BGRA;
-            config.colorSpaceName = kCGColorSpaceSRGB;
-            config.scalesToFit = NO;
-
-            dispatch_semaphore_t taken = dispatch_semaphore_create(0);
-            // An object, so that a picture that comes after the wait is still released.
-            __block id picture;
-            [SCScreenshotManager captureImageWithFilter:filter
-                                          configuration:config
-                                      completionHandler:^(CGImageRef image, NSError *error) {
-                if (!error) picture = (__bridge id)image;
-                dispatch_semaphore_signal(taken);
-            }];
-            if (!wait_for(taken) || !picture) return -1;
-            captured_image = (CGImageRef)CFBridgingRetain(picture);
+            // Asked anew each time, so that a new window or display is never missed.
+            SnapfangSource *source = find_source(CGRectMake(x, y, w, h), exclude_self);
+            if (!source) return -1;
+            if (!take_picture(source, CGRectZero, (size_t)llround(source->size.width * source->scale), (size_t)llround(source->size.height * source->scale))) return -1;
             *out_w = (int32_t)CGImageGetWidth(captured_image);
             *out_h = (int32_t)CGImageGetHeight(captured_image);
-            if (*out_w <= 0 || *out_h <= 0) {
-                CGImageRelease(captured_image);
-                captured_image = NULL;
-                return -1;
-            }
-            return 1;
+            if (*out_w > 0 && *out_h > 0) return 1;
+            drop_picture(&captured_image);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+// The source of the page that is being scrolled, which takes far longer to find than to capture.
+static id scrolled;
+static CGRect scrolled_area;
+
+void snapfang_capture_scroll_end(void) { scrolled = nil; }
+
+int32_t snapfang_capture_scroll_take(int32_t x, int32_t y, int32_t w, int32_t h, int32_t exclude_self,
+                                     int32_t part_x, int32_t part_y, int32_t part_w, int32_t part_h) {
+    drop_picture(&captured_image);
+    if (@available(macOS 14.0, *)) {
+        @autoreleasepool {
+            CGRect area = CGRectMake(x, y, w, h);
+            if (!scrolled || !CGRectEqualToRect(area, scrolled_area)) scrolled = find_source(area, exclude_self);
+            scrolled_area = area;
+            SnapfangSource *source = scrolled;
+            if (!source) return -1;
+            double scale = source->scale;
+            CGRect part = CGRectMake(part_x / scale, part_y / scale, part_w / scale, part_h / scale);
+            if (part_w > 0 && part_h > 0 && CGRectContainsRect((CGRect){.size = source->size}, part)
+                && take_picture(source, part, (size_t)part_w, (size_t)part_h)
+                && CGImageGetWidth(captured_image) == (size_t)part_w && CGImageGetHeight(captured_image) == (size_t)part_h) return 1;
+            // The display may have changed.
+            drop_picture(&captured_image);
+            scrolled = nil;
+            return -1;
         }
     }
     return 0;
@@ -243,11 +306,9 @@ static bool is_srgb_bgra(CGImageRef image) {
     return is_srgb;
 }
 
-// Lets the system convert any other format and color space.
-static bool draw_image(uint8_t *rgba, CGImageRef image, size_t w, size_t h) {
-    CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef canvas = CGBitmapContextCreate(rgba, w, h, 8, w * 4, srgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-    CGColorSpaceRelease(srgb);
+// Lets the system convert any other format, and any color space but `space`.
+static bool draw_image(uint8_t *rgba, CGImageRef image, size_t w, size_t h, CGColorSpaceRef space) {
+    CGContextRef canvas = CGBitmapContextCreate(rgba, w, h, 8, w * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
     if (!canvas) return false;
     CGRect all = CGRectMake(0, 0, (CGFloat)w, (CGFloat)h);
     // On white nothing stays see-through.
@@ -270,7 +331,9 @@ int32_t snapfang_capture_copy(uint8_t *rgba, size_t rgba_len) {
             copy_bgra(rgba, CFDataGetBytePtr(data), stride, w, h);
             is_copied = true;
         } else {
-            is_copied = draw_image(rgba, image, w, h);
+            CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            is_copied = draw_image(rgba, image, w, h, srgb);
+            CGColorSpaceRelease(srgb);
         }
         if (data) CFRelease(data);
     }
@@ -404,6 +467,76 @@ void snapfang_video_close(void) {
     [player pause];
     if (end_watcher) [NSNotificationCenter.defaultCenter removeObserver:end_watcher];
     player = nil, frames = nil, end_watcher = nil;
+}
+
+static CGImageRef peeked_image;
+// The video that was looked into last, because a handle that is dragged looks into the same one again and again.
+static NSURL *peeked_file;
+static NSDate *peeked_date;
+static AVAssetImageGenerator *peeker;
+static double peeked_seconds;
+static bool is_peeked_large;
+
+void snapfang_video_peek_end(void) {
+    drop_picture(&peeked_image);
+    peeked_file = nil, peeked_date = nil, peeker = nil;
+}
+
+int32_t snapfang_video_peek_take(const uint8_t *path, size_t path_len, double at, int32_t max_side,
+                                 int32_t *out_w, int32_t *out_h, double *out_seconds, int32_t *out_is_large) {
+    @autoreleasepool {
+        drop_picture(&peeked_image);
+        NSURL *file = [NSURL fileURLWithPath:text(path, path_len)];
+        NSDate *date = [NSFileManager.defaultManager attributesOfItemAtPath:file.path error:nil].fileModificationDate;
+        if (!date) return 0;
+        if (!peeker || ![file isEqual:peeked_file] || ![date isEqual:peeked_date]) {
+            snapfang_video_peek_end();
+            AVURLAsset *asset = [AVURLAsset URLAssetWithURL:file options:nil];
+            double seconds = CMTimeGetSeconds(asset.duration);
+            if (!isfinite(seconds) || seconds <= 0) return 0;
+            peeked_file = file, peeked_date = date, peeked_seconds = seconds;
+            is_peeked_large = false;
+            // Sound has no size.
+            for (AVAssetTrack *track in asset.tracks) is_peeked_large |= track.naturalSize.width * track.naturalSize.height > 4194304;
+            peeker = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
+            peeker.requestedTimeToleranceBefore = peeker.requestedTimeToleranceAfter = kCMTimeZero;
+        }
+        peeker.maximumSize = CGSizeMake(max_side, max_side);
+        CMTime time = CMTimeMakeWithSeconds(fmax(fmin(at, peeked_seconds - 0.05), 0), 600);
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        __block id picture;
+        [peeker generateCGImagesAsynchronouslyForTimes:@[[NSValue valueWithCMTime:time]]
+                                     completionHandler:^(CMTime asked, CGImageRef image, CMTime actual, AVAssetImageGeneratorResult result, NSError *error) {
+            (void)asked, (void)actual, (void)error;
+            if (result == AVAssetImageGeneratorSucceeded) picture = (__bridge id)image;
+            dispatch_semaphore_signal(done);
+        }];
+        if (!wait_for(done) || !picture) {
+            snapfang_video_peek_end();
+            return 0;
+        }
+        peeked_image = (CGImageRef)CFBridgingRetain(picture);
+        *out_w = (int32_t)CGImageGetWidth(peeked_image);
+        *out_h = (int32_t)CGImageGetHeight(peeked_image);
+        *out_seconds = peeked_seconds;
+        *out_is_large = is_peeked_large;
+        return 1;
+    }
+}
+
+int32_t snapfang_video_peek_copy(uint8_t *rgba, size_t rgba_len) {
+    if (!peeked_image) return 0;
+    size_t w = CGImageGetWidth(peeked_image), h = CGImageGetHeight(peeked_image);
+    // Keeps the colors of the video as they are, because `snapfang_video_frame` does too.
+    bool is_copied = rgba && rgba_len > 0 && rgba_len == w * h * 4 && draw_image(rgba, peeked_image, w, h, CGImageGetColorSpace(peeked_image));
+    drop_picture(&peeked_image);
+    return is_copied;
+}
+
+// The tools of Linux find the displays with this.
+int32_t snapfang_wayland_desk(int32_t *x, int32_t *y, int32_t *w) {
+    (void)x, (void)y, (void)w;
+    return 0;
 }
 
 // Blood registers keys here. Only Linux needs these.

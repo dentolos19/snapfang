@@ -20,6 +20,13 @@ float snapfang_main_display_height(void);
 // points from the top left of the main one, and can leave out Snapfang's own windows. Returns 1 with the size in pixels,
 // 0 when the system's tool has to do it, and -1 when the capture failed.
 int32_t snapfang_capture_take(int32_t x, int32_t y, int32_t w, int32_t h, int32_t exclude_self, int32_t *out_w, int32_t *out_h);
+// Like `snapfang_capture_take`, but only a part of the display, in pixels of its picture, which then is exactly that large.
+// Finds the display only the first time, so `snapfang_capture_scroll_end` has to follow the last one.
+int32_t snapfang_capture_scroll_take(int32_t x, int32_t y, int32_t w, int32_t h, int32_t exclude_self,
+                                     int32_t part_x, int32_t part_y, int32_t part_w, int32_t part_h);
+void snapfang_capture_scroll_end(void);
+// Where the displays of Wayland begin, and how wide they are together, in points. Returns 0 when that is unknown.
+int32_t snapfang_wayland_desk(int32_t *x, int32_t *y, int32_t *w);
 // Writes the kept picture to `rgba` and forgets it, even when it does not fit. Returns 0 when nothing was written.
 int32_t snapfang_capture_copy(uint8_t *rgba, size_t rgba_len);
 // Moves a file to the Trash of macOS. Returns 0 when it stays where it is.
@@ -81,6 +88,14 @@ void snapfang_video_open(const uint8_t *path, size_t path_len, double from, doub
 // Returns 1 for a new frame, 0 for none, -1 at the end, and -2 when the video cannot be played.
 int32_t snapfang_video_frame(uint8_t *rgba, size_t rgba_len, double *at);
 void snapfang_video_close(void);
+// Keeps the frame of a video of macOS at a second for `snapfang_video_peek_copy`, no side longer than `max_side`. Also tells its
+// size, how long the video runs, and whether H.264 cannot keep it at 60 frames per second. Returns 0 when a tool has to do it.
+// The video stays open for the next frame until `snapfang_video_peek_end`.
+int32_t snapfang_video_peek_take(const uint8_t *path, size_t path_len, double at, int32_t max_side,
+                                 int32_t *out_w, int32_t *out_h, double *out_seconds, int32_t *out_is_large);
+// Writes the kept frame to `rgba` and forgets it, even when it does not fit. Returns 0 when nothing was written.
+int32_t snapfang_video_peek_copy(uint8_t *rgba, size_t rgba_len);
+void snapfang_video_peek_end(void);
 
 #define TRAY_ICON_SIZE 32
 

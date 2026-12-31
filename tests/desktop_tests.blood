@@ -176,3 +176,63 @@ test "a part is found on the screen that the desktop shares" {
     assert argv.contains("fd=7") && argv.contains("path=83") && argv.contains("video/x-raw,width=1920,height=1080") && argv.contains("right=1620") && argv.contains("bottom=930")
     assert argv[argv.len() - 1] == "location=/tmp/a b.mp4" && !shared_command(second, .None, "/tmp/a.mp4").contains("videocrop")
 }
+
+/// Writes a second of video, whose top left is black and whose bottom right is white. Returns false without FFmpeg.
+fn write_video(path: str) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    if std.sys.which("ffmpeg", .BinaryOnly) is .None { return false }
+    let command: Vec<str> = [
+        "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=black:s=64x32:r=30:d=1,drawbox=x=32:y=16:w=32:h=16:color=white:t=fill",
+    ]
+    push_ffmpeg_encoder(mut command, available_h264_encoder())
+    command.push(path.clone())
+    std.sys.Process.run_status(std.sys.argv_command(command))?.status is .Code { code: 0 }
+}
+
+test "a frame is the same from native code and from a tool" {
+    provide { std.sys.Host, TraySys } {
+        let dir = std.r#test.TempDir.with_prefix("snapfang")?
+        defer dir.close_quiet()
+        let path = std.path.join(dir.path(), "video.mp4")
+        if !write_video(path)? { return }
+        let (slow, slow_seconds, _) = peek_with_tool(path, 0.5)?
+        // The second one finds the video open.
+        for at in [0.5f32, 0.0] {
+            let (frame, seconds, is_large) = peek(path, at)?
+            assert frame.w == 64u32 && frame.h == 32u32 && !is_large && (seconds - 1.0).abs() < 0.05 && (seconds - slow_seconds).abs() < 0.05
+            let last = frame.pixels.len() - 4
+            assert frame.pixels[0] < 8u8 && frame.pixels[last] > 247u8 && frame.pixels[last + 3] == 255u8
+            for i in 0..4 { assert frame.pixels[last + i] == slow.pixels[last + i] && frame.pixels[i] == slow.pixels[i] }
+        }
+        // FFmpeg has no frame after the end, and native code shows the last one.
+        if std.os.target() is .MacOs { assert peek(path, 9.0)?.0.w == 64u32 }
+        // A file that is gone is not shown from memory.
+        std.sys.Fs.remove(path)?
+        let gone: Option<(image.Image, f32, bool)> = try peek(path, 0.0)
+        assert gone is .None
+        TraySys.video_peek_end()
+    }
+}
+
+test "a command gets everything that is copied, and one that stays behind holds up nothing" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("snapfang")?
+        defer dir.close_quiet()
+        let path = std.path.join(dir.path(), "copied")
+        let bytes: Vec<u8> = Vec.filled(3000000, 7u8)
+        let timer = std.time.Timer.start()
+        assert is_piped(["/bin/sh", "-c", "cat > \"$1\"; sleep 20 &", "sh", path.clone()], bytes)
+        assert timer.elapsed_ms() < 10000 && std.sys.Fs.read(path)?.len() == 3000000
+        assert !is_piped(["/bin/sh", "-c", "exit 1"], bytes) && !is_piped(["/snapfang/gone"], bytes)
+    }
+}
+
+test "the window waits for the next frame only as long as it takes" {
+    provide { std.sys.Host } {
+        let (frames, longest, is_right) = (0u64, 0u64, true)
+        play_ffmpeg_paced(["/bin/sh", "-c", "printf aaaabbbbcccc"], 0.0, 4) { _, pixels, wait =>
+            if pixels.is_empty() { longest = std.num.max(longest, wait) } else { frames += 1; is_right = is_right && wait == 0 }
+            true
+        }?
+        assert frames == 3 && is_right && longest > 0 && longest <= READ_MS
+    }
+}

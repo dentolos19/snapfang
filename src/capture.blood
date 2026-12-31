@@ -31,6 +31,8 @@ pub fn capture_command(os: std.os.Os, tool: str, area: ui.Rect, dir: str) -> Vec
             "gnome-screenshot" => ["gnome-screenshot", "-f"]
             // Only this one shows the pointer, which would repeat all over a scrolled page.
             "maim" => ["maim", "-u"]
+            // Packing the picture would take longer than everything else.
+            "grim" => ["grim", "-t", "ppm"]
             _ => [tool.clone()]
         }
     }
@@ -84,8 +86,8 @@ fn first_installed(tools: [str], purpose: str) -> str needs { std.sys.Env, std.s
 /// Whether `capture` can leave Snapfang's own windows out, so that they do not have to be hidden first.
 pub fn capture_excludes_self(os: std.os.Os) -> bool { os is .MacOs }
 
-/// Captures the display the pointer is on, at its full resolution.
-pub fn capture(area: ui.Rect, exclude_self: bool) -> image.Image
+/// Captures the display the pointer is on, at its full resolution. A `cached_tool` from `capture_tool` saves looking for it again.
+pub fn capture(area: ui.Rect, exclude_self: bool, cached_tool: str = "") -> image.Image
     needs { TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process }
     fails { Failed, image.Error, std.sys.IoError }
 {
@@ -94,40 +96,106 @@ pub fn capture(area: ui.Rect, exclude_self: bool) -> image.Image
         area.x.to_i32(), area.y.to_i32(), area.w.to_i32(), area.h.to_i32(), if exclude_self { 1 } else { 0 }, mut w, mut h,
     )
     if state == 1 {
-        if w <= 0 || h <= 0 {
-            let empty: Vec<u8> = []
-            let into = empty.slice_mut(0, 0)
-            let _ = TraySys.capture_copy(mut into)
-            fail Failed { message: "The screenshot failed." }
-        }
-        let size = w.to_u64() * h.to_u64() * 4
-        let pixels: Vec<u8> = Vec.filled(size, 0u8)
-        let is_copied = { let into = pixels.slice_mut(0, size); TraySys.capture_copy(mut into) != 0 }
-        if !is_copied { fail Failed { message: "The screenshot failed." } }
-        return image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels }
+        let .Some(shot) = kept_picture(w, h) else { fail Failed { message: "The screenshot failed." } }
+        return move shot
     }
     if state < 0 { fail Failed { message: "The screenshot failed." } }
     // A screenshot can hold anything, so it only ever sits in a folder no other user can open.
     let dir = std.r#test.TempDir.with_prefix("snapfang")?
     defer dir.close_quiet()
-    capture_into(dir.path(), area)?
+    capture_into(dir.path(), area, cached_tool)?
 }
 
-fn capture_into(dir: str, area: ui.Rect) -> image.Image
+/// The picture that `native` kept, which is `w` by `h` pixels.
+fn kept_picture(w: i32, h: i32) -> Option<image.Image> needs { TraySys } {
+    let size = w.to_u64() * h.to_u64() * 4
+    let pixels: Vec<u8> = Vec.filled(size, 0u8)
+    let is_copied = { let into = pixels.slice_mut(0, size); TraySys.capture_copy(mut into) != 0 }
+    if is_copied { .Some(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels }) } else { .None }
+}
+
+/// Captures only `part` of the display at `whole`, or none when the part is empty. It is what `crop` leaves of `capture`,
+/// but a page that is being scrolled is captured again and again, and the rest of the display takes most of the time.
+/// `end_scroll_capture` has to follow the last one.
+pub fn capture_region(whole: ui.Rect, part: Selection, exclude_self: bool, cached_tool: str = "") -> Option<image.Image>
+    needs { TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process }
+    fails { Failed, image.Error, std.sys.IoError }
+{
+    let at = whole_pixels(part.pixels)
+    if at.w <= 0.0 || at.h <= 0.0 { return .None }
+    let (w, h) = (at.w.to_i32(), at.h.to_i32())
+    let shot: Option<image.Image> = if std.os.target() is .Linux { capture_part(part)? } else if TraySys.capture_scroll_take(
+        whole.x.to_i32(), whole.y.to_i32(), whole.w.to_i32(), whole.h.to_i32(), if exclude_self { 1 } else { 0 }, at.x.to_i32(), at.y.to_i32(), w, h,
+    ) == 1 { kept_picture(w, h) } else { .None }
+    if move shot is .Some(img) && img.w == w.to_u32() && img.h == h.to_u32() { return .Some(move img) }
+    crop(capture(whole, exclude_self, cached_tool)?, part.pixels)
+}
+
+/// Forgets the display that `capture_region` found.
+pub fn end_scroll_capture() needs { TraySys } { TraySys.capture_scroll_end() }
+
+/// The pixels that `crop` keeps of an area inside the picture, which is where the picker leaves it.
+fn whole_pixels(area: ui.Rect) -> ui.Rect {
+    let (x, y) = (area.x.round(), area.y.round())
+    ui.Rect.new(x, y, (area.x + area.w).round() - x, (area.y + area.h).round() - y)
+}
+
+/// The command that writes only the pixels at `at` to a file, which goes last, and what to crop from that.
+/// Wayland counts in points, so the picture can begin a little before them. Its displays begin at `desk` and are that wide.
+fn part_command(is_wayland: bool, at: ui.Rect, picture_w: f32, desk: ui.Rect) -> Option<(Vec<str>, ui.Rect)> {
+    let size = "${at.w.to_i64()}x${at.h.to_i64()}"
+    if !is_wayland { return .Some((["maim", "-u", "-f", "bmp", "-g", "$size+${at.x.to_i64()}+${at.y.to_i64()}"], ui.Rect.new(0.0, 0.0, at.w, at.h))) }
+    let scale = picture_w / desk.w
+    // With any other scale the pixels would not be those of the whole picture.
+    if scale < 1.0 || scale != scale.round() { return .None }
+    let (x, y) = ((at.x / scale).floor(), (at.y / scale).floor())
+    let (w, h) = (((at.x + at.w) / scale).ceil() - x, ((at.y + at.h) / scale).ceil() - y)
+    let place = "${(desk.x + x).to_i64()},${(desk.y + y).to_i64()} ${w.to_i64()}x${h.to_i64()}"
+    .Some((["grim", "-t", "ppm", "-s", "${scale.to_i64()}", "-g", place], ui.Rect.new(at.x - x * scale, at.y - y * scale, at.w, at.h)))
+}
+
+/// Captures only `part` on Linux, or none when no tool here can do that.
+fn capture_part(part: Selection) -> Option<image.Image>
+    needs { TraySys, std.sys.Env, std.sys.Fs, std.sys.Process }
+    fails { image.Error, std.sys.IoError }
+{
+    let is_wayland = is_wayland()
+    if is_shot_by_portal() || std.sys.which(if is_wayland { "grim" } else { "maim" }, .BinaryOnly) is .None { return .None }
+    let (x, y, w) = (0i32, 0i32, 0i32)
+    if is_wayland && TraySys.wayland_desk(mut x, mut y, mut w) == 0 { return .None }
+    let desk = ui.Rect.new(x.to_f32(), y.to_f32(), w.to_f32(), 0.0)
+    let .Some((command, rest)) = part_command(is_wayland, whole_pixels(part.pixels), part.picture_w, desk) else { return .None }
+    let dir = std.r#test.TempDir.with_prefix("snapfang")?
+    defer dir.close_quiet()
+    let path = std.path.join(dir.path(), "part")
+    command.push(path.clone())
+    let output = std.sys.Process.run_status(std.sys.argv_command(command))?
+    if !(output.status is .Code { code: 0 }) || !std.sys.Fs.exists(path)? { return .None }
+    let shot = decode_opaque(std.sys.Fs.read(path)?)?
+    if shot.w.to_f32() == rest.w && shot.h.to_f32() == rest.h { .Some(move shot) } else { crop(shot, rest) }
+}
+
+/// The picture in `bytes`, on white where it is see-through.
+fn decode_opaque(bytes: [u8]) -> image.Image fails { image.Error } {
+    let decoded = image.decode(bytes, image.Caps { max_pixels: image.MAX_RASTER_PIXELS })?
+    if image.opaque_fast(decoded.pixels.view_of()) { return move decoded }
+    image.flatten_rgba(decoded, 0xffffffu32)?
+}
+
+/// The tool that takes screenshots on Linux. Other systems need none.
+fn capture_tool() -> str needs { std.sys.Env, std.sys.Fs } fails { Failed } {
+    if !(std.os.target() is .Linux) { return "" }
+    if is_wayland() { first_installed(WAYLAND_TOOLS, "take screenshots")? } else { first_installed(X11_TOOLS, "take screenshots")? }
+}
+
+fn capture_into(dir: str, area: ui.Rect, cached_tool: str) -> image.Image
     needs { TraySys, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process }
     fails { Failed, image.Error, std.sys.IoError }
 {
     let os = std.os.target()
-    if is_shot_by_portal() {
-        let shot = image.decode(take_portal_shot()?, image.Caps { max_pixels: image.MAX_RASTER_PIXELS })?
-        return image.flatten_rgba(shot, 0xffffffu32)?
-    }
+    if is_shot_by_portal() { return decode_opaque(take_portal_shot()?)? }
     let path = std.path.join(dir, "capture.png")
-    let tool = if !(os is .Linux) { "" } else if is_wayland() {
-        first_installed(WAYLAND_TOOLS, "take screenshots")?
-    } else {
-        first_installed(X11_TOOLS, "take screenshots")?
-    }
+    let tool = if cached_tool.is_empty() { capture_tool()? } else { cached_tool.clone() }
     let output = std.sys.Process.run_status(std.sys.argv_command(capture_command(os, tool, area, dir)))?
     if !std.sys.Fs.exists(path)? { fail Failed { message: "The screenshot failed. ${output.stderr.trim()}" } }
     if os is .MacOs {
@@ -136,7 +204,5 @@ fn capture_into(dir: str, area: ui.Rect) -> image.Image
             "/usr/bin/sips", "-m", "/System/Library/ColorSync/Profiles/sRGB Profile.icc", path.clone(),
         ]))?
     }
-    let bytes = std.sys.Fs.read(path)?
-    let decoded = image.decode(bytes, image.Caps { max_pixels: image.MAX_RASTER_PIXELS })?
-    image.flatten_rgba(decoded, 0xffffffu32)?
+    decode_opaque(std.sys.Fs.read(path)?)?
 }

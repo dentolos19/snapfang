@@ -98,19 +98,23 @@ static void add_variant(DBusMessageIter *to, int type, const char *signature, co
 
 static void add_pixmap(DBusMessageIter *to) {
     dbus_int32_t size = TRAY_ICON_SIZE;
-    uint8_t bytes[TRAY_ICON_SIZE * TRAY_ICON_SIZE * 4];
+    // Desktops ask for the icon again and again, and there are only two.
+    static uint8_t icons_drawn[2][TRAY_ICON_SIZE * TRAY_ICON_SIZE * 4];
+    static bool is_drawn[2];
+    uint8_t *bytes = icons_drawn[is_recording];
     const uint8_t *start = bytes;
-    for (int i = 0; i < size * size; i++) {
+    for (int i = 0; !is_drawn[is_recording] && i < size * size; i++) {
         uint32_t pixel = tray_pixel(i % size, i / size, is_recording);
         for (int part = 0; part < 4; part++) bytes[i * 4 + part] = (uint8_t)(pixel >> (24 - part * 8));
     }
+    is_drawn[is_recording] = true;
     DBusMessageIter icons, icon, data;
     dbus_message_iter_open_container(to, DBUS_TYPE_ARRAY, "(iiay)", &icons);
     dbus_message_iter_open_container(&icons, DBUS_TYPE_STRUCT, NULL, &icon);
     dbus_message_iter_append_basic(&icon, DBUS_TYPE_INT32, &size);
     dbus_message_iter_append_basic(&icon, DBUS_TYPE_INT32, &size);
     dbus_message_iter_open_container(&icon, DBUS_TYPE_ARRAY, "y", &data);
-    dbus_message_iter_append_fixed_array(&data, DBUS_TYPE_BYTE, &start, sizeof(bytes));
+    dbus_message_iter_append_fixed_array(&data, DBUS_TYPE_BYTE, &start, sizeof(icons_drawn[0]));
     dbus_message_iter_close_container(&icon, &data);
     dbus_message_iter_close_container(&icons, &icon);
     dbus_message_iter_close_container(to, &icons);
@@ -519,6 +523,14 @@ int32_t snapfang_capture_take(int32_t x, int32_t y, int32_t w, int32_t h, int32_
     return 0;
 }
 
+int32_t snapfang_capture_scroll_take(int32_t x, int32_t y, int32_t w, int32_t h, int32_t exclude_self,
+                                     int32_t part_x, int32_t part_y, int32_t part_w, int32_t part_h) {
+    (void)x, (void)y, (void)w, (void)h, (void)exclude_self, (void)part_x, (void)part_y, (void)part_w, (void)part_h;
+    return 0;
+}
+
+void snapfang_capture_scroll_end(void) {}
+
 int32_t snapfang_capture_copy(uint8_t *rgba, size_t rgba_len) {
     (void)rgba, (void)rgba_len;
     return 0;
@@ -547,6 +559,20 @@ int32_t snapfang_video_frame(uint8_t *rgba, size_t rgba_len, double *at) {
 }
 
 void snapfang_video_close(void) {}
+
+// src/video.blood runs FFmpeg instead.
+int32_t snapfang_video_peek_take(const uint8_t *path, size_t path_len, double at, int32_t max_side,
+                                 int32_t *out_w, int32_t *out_h, double *out_seconds, int32_t *out_is_large) {
+    (void)path, (void)path_len, (void)at, (void)max_side, (void)out_w, (void)out_h, (void)out_seconds, (void)out_is_large;
+    return 0;
+}
+
+int32_t snapfang_video_peek_copy(uint8_t *rgba, size_t rgba_len) {
+    (void)rgba, (void)rgba_len;
+    return 0;
+}
+
+void snapfang_video_peek_end(void) {}
 
 // src/scroll.blood runs `xdotool` instead.
 int32_t snapfang_can_scroll(void) { return 0; }

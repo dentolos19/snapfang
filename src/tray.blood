@@ -11,6 +11,11 @@ pub extern service TraySys {
     fn poll() -> i32 = "snapfang_tray_poll"
     fn main_display_height() -> f32 = "snapfang_main_display_height"
     fn capture_take(x: i32, y: i32, w: i32, h: i32, exclude_self: i32, mut out_w: i32, mut out_h: i32) -> i32 = "snapfang_capture_take"
+    fn capture_scroll_take(
+        x: i32, y: i32, w: i32, h: i32, exclude_self: i32, part_x: i32, part_y: i32, part_w: i32, part_h: i32,
+    ) -> i32 = "snapfang_capture_scroll_take"
+    fn capture_scroll_end() = "snapfang_capture_scroll_end"
+    fn wayland_desk(mut x: i32, mut y: i32, mut w: i32) -> i32 = "snapfang_wayland_desk"
     fn capture_copy(mut into: [u8]) -> i32 = "snapfang_capture_copy"
     fn trash(path: [u8]) -> i32 = "snapfang_trash"
     fn ask_folder(from: [u8]) = "snapfang_ask_folder"
@@ -19,6 +24,11 @@ pub extern service TraySys {
     fn video_open(path: [u8], from: f64, to: f64, w: i32, h: i32) = "snapfang_video_open"
     fn video_frame(mut into: [u8], mut at: f64) -> i32 = "snapfang_video_frame"
     fn video_close() = "snapfang_video_close"
+    fn video_peek_take(
+        path: [u8], at: f64, max_side: i32, mut out_w: i32, mut out_h: i32, mut out_seconds: f64, mut out_is_large: i32,
+    ) -> i32 = "snapfang_video_peek_take"
+    fn video_peek_copy(mut into: [u8]) -> i32 = "snapfang_video_peek_copy"
+    fn video_peek_end() = "snapfang_video_peek_end"
     fn take_keys(is_on: i32) = "snapfang_take_keys"
     fn has_x11_keys() -> i32 = "snapfang_has_x11_keys"
     fn bind_x11_keys(keys: [u8]) -> u32 = "snapfang_bind_x11_keys"

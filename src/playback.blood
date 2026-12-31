@@ -7,6 +7,9 @@ const PLAY_RATE: u64 = 30
 /// How long the window may wait for FFmpeg before it is drawn again.
 const READ_MS: u64 = 8
 
+/// How long to wait before `native` is asked for a frame again.
+const POLL_MS: u64 = 4
+
 /// The command that writes the pixels of what the trim keeps after `from`, one frame after the other.
 fn play_command(clip: Clip, from: f32, w: u32, h: u32) -> Vec<str> {
     [
@@ -22,10 +25,23 @@ fn play(clip: Clip, from: f32, w: u32, h: u32, turn: |f32, [u8]| -> bool)
     fails { Failed, std.sys.IoError }
 {
     check_exists(clip.path)?
-    if std.os.target() is .Linux { play_ffmpeg(play_command(clip, from, w, h), from, w.to_u64() * h.to_u64() * 4, turn)? } else { play_native(clip, from, w, h, turn)? }
+    if std.os.target() is .Linux {
+        play_ffmpeg(play_command(clip, from, w, h), from, w.to_u64() * h.to_u64() * 4, turn)?
+    } else { play_native(clip, from, w, h) { at, pixels, _ => turn(at, pixels) }? }
 }
 
-fn play_native(clip: Clip, from: f32, w: u32, h: u32, turn: |f32, [u8]| -> bool) needs { TraySys } fails { Failed } {
+/// Like `play`, but `turn` also gets for how many milliseconds it may wait for input before the next frame can be due.
+fn play_paced(clip: Clip, from: f32, w: u32, h: u32, turn: |f32, [u8], u64| -> bool)
+    needs { TraySys, std.sys.Clock, std.sys.Fs, std.sys.Process }
+    fails { Failed, std.sys.IoError }
+{
+    check_exists(clip.path)?
+    if std.os.target() is .Linux {
+        play_ffmpeg_paced(play_command(clip, from, w, h), from, w.to_u64() * h.to_u64() * 4, turn)?
+    } else { play_native(clip, from, w, h, turn)? }
+}
+
+fn play_native(clip: Clip, from: f32, w: u32, h: u32, turn: |f32, [u8], u64| -> bool) needs { TraySys } fails { Failed } {
     let size = w.to_u64() * h.to_u64() * 4
     let pixels: Vec<u8> = Vec.filled(size, 0u8)
     let at = from.to_f64()
@@ -35,12 +51,19 @@ fn play_native(clip: Clip, from: f32, w: u32, h: u32, turn: |f32, [u8]| -> bool)
         let state = { let into = pixels.slice_mut(0, size); TraySys.video_frame(mut into, mut at) }
         if state == -2 { fail Failed { message: "The video could not be played." } }
         let count: u64 = if state == 1 { size } else { 0 }
-        if state == -1 || !turn(at.to_f32(), pixels.view_of()[..count]) { return }
+        if state == -1 || !turn(at.to_f32(), pixels.view_of()[..count], if state == 1 { 0 } else { POLL_MS }) { return }
     }
 }
 
 /// Plays the frames of `size` bytes that `command` writes.
 fn play_ffmpeg(command: Vec<str>, from: f32, size: u64, turn: |f32, [u8]| -> bool)
+    needs { std.sys.Clock, std.sys.Process }
+    fails { Failed, std.sys.IoError }
+{
+    play_ffmpeg_paced(command, from, size) { at, pixels, _ => turn(at, pixels) }?
+}
+
+fn play_ffmpeg_paced(command: Vec<str>, from: f32, size: u64, turn: |f32, [u8], u64| -> bool)
     needs { std.sys.Clock, std.sys.Process }
     fails { Failed, std.sys.IoError }
 {
@@ -60,15 +83,16 @@ fn play_ffmpeg(command: Vec<str>, from: f32, size: u64, turn: |f32, [u8]| -> boo
         let (now, due) = (clock.elapsed_ms(), start + count * 1000 / PLAY_RATE)
         if bytes.len() < size {
             if is_over && count == 0 { fail Failed { message: "The video could not be played." } }
-            if is_over || !turn(at, []) { return }
+            // Reading has already waited.
+            if is_over || !turn(at, [], 0) { return }
         } else if count > 0 && now < due {
-            if !turn(at, []) { return }
+            if !turn(at, [], std.num.min(due - now, READ_MS)) { return }
         } else {
             // A slow computer plays slower instead of skipping.
             if count == 0 || now > due + 200 { start += now - due }
             at = from + count.to_f32() / PLAY_RATE.to_f32()
             count += 1
-            let goes_on = turn(at, bytes.view_range(0, size))
+            let goes_on = turn(at, bytes.view_range(0, size), 0)
             bytes.consume(size)
             if !goes_on { return }
         }

@@ -278,14 +278,43 @@ static void read_displays(void) {
     struct wl_display *desktop = wl_display_connect(NULL);
     if (!desktop) return;
     struct wl_proxy *manager = NULL;
-    wl_registry_add_listener(wl_display_get_registry(desktop), &listener, &manager);
+    struct wl_registry *registry = wl_display_get_registry(desktop);
+    wl_registry_add_listener(registry, &listener, &manager);
     wl_display_roundtrip(desktop);
     for (size_t i = 0; manager && i < display_count; i++) {
         displays[i].details = wl_proxy_marshal_flags(manager, 1, &xdg_output, wl_proxy_get_version(manager), 0, NULL, displays[i].output);
         wl_proxy_add_listener(displays[i].details, (void (**)(void))&listeners, &displays[i]);
     }
     wl_display_roundtrip(desktop);
+    // The connection does not free these.
+    for (size_t i = 0; i < display_count; i++) {
+        if (displays[i].details) wl_proxy_marshal_flags(displays[i].details, 0, NULL, wl_proxy_get_version(displays[i].details), WL_MARSHAL_FLAG_DESTROY);
+        wl_proxy_destroy(displays[i].output);
+        displays[i].details = displays[i].output = NULL;
+    }
+    if (manager) wl_proxy_marshal_flags(manager, 0, NULL, wl_proxy_get_version(manager), WL_MARSHAL_FLAG_DESTROY);
+    wl_registry_destroy(registry);
     wl_display_disconnect(desktop);
+}
+
+// Finds where the displays begin, and returns how wide they are together.
+static int32_t measure_desk(int32_t *x, int32_t *y) {
+    int32_t end = INT32_MIN;
+    *x = *y = INT32_MAX;
+    for (size_t i = 0; i < display_count; i++) {
+        struct display it = displays[i];
+        if (it.size[0] <= 0) continue;
+        if (it.at[0] < *x) *x = it.at[0];
+        if (it.at[1] < *y) *y = it.at[1];
+        if (it.at[0] + it.size[0] > end) end = it.at[0] + it.size[0];
+    }
+    return end > *x ? end - *x : 0;
+}
+
+int32_t snapfang_wayland_desk(int32_t *x, int32_t *y, int32_t *w) {
+    read_displays();
+    *w = measure_desk(x, y);
+    return *w > 0;
 }
 
 // Keeps what `snapfang_portal_screen` tells about the first stream, except for the connection.
@@ -300,21 +329,18 @@ static bool take_screen(DBusMessageIter *answer) {
     dbus_message_iter_next(&item);
     // Plasma can also share an area, without saying where it is. Then it has no size here, and no part is on it.
     struct display shared = {0};
-    int32_t at[2], from[2] = {INT32_MAX, INT32_MAX}, end = INT32_MIN;
+    int32_t at[2], from[2], width = measure_desk(&from[0], &from[1]);
     bool is_placed = find_pair(&item, "position", at);
     for (size_t i = 0; i < display_count; i++) {
         struct display it = displays[i];
         if (it.size[0] <= 0) continue;
         if (it.is_turned) it.pixels[0] = displays[i].pixels[1], it.pixels[1] = displays[i].pixels[0];
         if (is_placed && it.at[0] == at[0] && it.at[1] == at[1]) shared = it;
-        if (it.at[0] < from[0]) from[0] = it.at[0];
-        if (it.at[1] < from[1]) from[1] = it.at[1];
-        if (it.at[0] + it.size[0] > end) end = it.at[0] + it.size[0];
     }
     char token[256];
     copy_value(answer, "restore_token", token, sizeof(token));
     snprintf(screen, sizeof(screen), "%u %d %d %d %d %d %d %d %d %s", node, shared.at[0] - from[0], shared.at[1] - from[1], shared.size[0], shared.size[1],
-             end > from[0] ? end - from[0] : 0, shared.pixels[0], shared.pixels[1], display_count > 1, token);
+             width, shared.pixels[0], shared.pixels[1], display_count > 1, token);
     return true;
 }
 

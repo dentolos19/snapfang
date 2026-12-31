@@ -70,20 +70,39 @@ fn printed_length(text: str) -> Option<f32> {
     .Some(total.to_f32())
 }
 
+/// The longest side of a frame that `native` reads. The tools of `peek_command` have the same limit.
+const MAX_FRAME: i32 = 1600
+
 /// The frame of the video at `at` seconds, how long the video runs, and whether it is large.
 fn peek(path: str, at: f32) -> (image.Image, f32, bool)
+    needs { TraySys, std.sys.Env, std.sys.Fs, std.sys.Process }
+    fails { Failed, image.Error, std.sys.IoError }
+{
+    let (w, h, seconds, is_large) = (0i32, 0i32, 0.0f64, 0i32)
+    if TraySys.video_peek_take(path, at.to_f64(), MAX_FRAME, mut w, mut h, mut seconds, mut is_large) == 1 {
+        let size = w.to_u64() * h.to_u64() * 4
+        let pixels: Vec<u8> = Vec.filled(size, 0u8)
+        let is_copied = { let into = pixels.slice_mut(0, size); TraySys.video_peek_copy(mut into) != 0 }
+        if is_copied { return (image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move pixels }, seconds.to_f32(), is_large != 0) }
+    }
+    peek_with_tool(path, at)?
+}
+
+/// Like `peek`, with a tool beside the app, which has to start for every frame.
+fn peek_with_tool(path: str, at: f32) -> (image.Image, f32, bool)
     needs { std.sys.Env, std.sys.Fs, std.sys.Process }
     fails { Failed, image.Error, std.sys.IoError }
 {
     let dir = std.r#test.TempDir.with_prefix("snapfang")?
     defer dir.close_quiet()
-    let to = std.path.join(dir.path(), "frame.png")
     let os = std.os.target()
+    // FFmpeg goes by the name, and a BMP needs no packing. The script always writes a PNG.
+    let to = std.path.join(dir.path(), if os is .MacOs { "frame.png" } else { "frame.bmp" })
     let command = std.sys.argv_command(peek_command(os, path, at, to))
     command.stdout = .Capture
     let output = std.sys.Process.run_status(command)?
     if !std.sys.Fs.exists(to)? { fail Failed { message: "The video could not be read." } }
-    let frame = image.flatten_rgba(image.decode(std.sys.Fs.read(to)?, image.Caps { max_pixels: image.MAX_RASTER_PIXELS })?, 0xffffffu32)?
+    let frame = decode_opaque(std.sys.Fs.read(to)?)?
     if !(os is .MacOs) { return (move frame, printed_length(output.stderr) ?? 0.0, false) }
     let printed = output.stdout.trim()
     let seconds = std.num.parse_f64(printed.split(" ")[0]) catch { std.Malformed => 0.0 }
@@ -91,15 +110,24 @@ fn peek(path: str, at: f32) -> (image.Image, f32, bool)
 }
 
 /// The recording at `path`, ready for the filmstrip. Shows a blank picture when nothing here can read it.
+fn open_recording(path: str) -> Shot needs { TraySys, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let found: Option<(image.Image, f32, bool)> = try peek(path, 0.0)
+    clip_shot(path, move found)
+}
+
+/// Like `open_recording`, with a tool beside the app.
 fn open_video(path: str) -> Shot needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
-    let (frame, seconds, is_large) = try { peek(path, 0.0)? } catch {
-        Failed { .. } | std.sys.IoError { .. } | image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => {
-            let pixels: Vec<u8> = Vec.filled(640 * 360 * 4, 32u8)
-            for i in 0..640 * 360 { pixels[i * 4 + 3] = 255u8 }
-            (image.Image { w: 640u32, h: 360u32, pixels: move pixels }, 0.0f32, false)
-        }
+    let found: Option<(image.Image, f32, bool)> = try peek_with_tool(path, 0.0)
+    clip_shot(path, move found)
+}
+
+fn clip_shot(path: str, move found: Option<(image.Image, f32, bool)>) -> Shot {
+    if move found is .Some((frame, seconds, is_large)) {
+        return Shot { image: move frame, clip: .Some(Clip { path: path.clone(), seconds, is_large, end: seconds }) }
     }
-    Shot { image: move frame, clip: .Some(Clip { path: path.clone(), seconds, is_large, end: seconds }) }
+    let pixels: Vec<u8> = Vec.filled(640 * 360 * 4, 32u8)
+    for i in 0..640 * 360 { pixels[i * 4 + 3] = 255u8 }
+    Shot { image: image.Image { w: 640u32, h: 360u32, pixels: move pixels }, clip: .Some(Clip { path: path.clone(), seconds: 0.0, end: 0.0 }) }
 }
 
 /// The command that writes `length` seconds of `path` from `start` on to `to`.
@@ -118,8 +146,8 @@ fn trim_command(os: std.os.Os, clip: Clip, encoder: str, to: str) -> Vec<str> {
 }
 
 /// Saves what the trim keeps as a new video in `folder` and returns its path. The original stays as it is.
-/// `turn` runs the window once and returns whether to go on.
-fn trim(clip: Clip, folder: str, turn: |u64| -> bool) -> str
+/// `turn` runs the window once and returns whether to go on. A `cached_encoder` from `available_h264_encoder` saves asking again.
+fn trim(clip: Clip, folder: str, cached_encoder: str = "", turn: |u64| -> bool) -> str
     needs { std.sys.Clock, std.sys.Fs, std.sys.Process }
     fails { Failed, std.sys.IoError }
 {
@@ -129,7 +157,7 @@ fn trim(clip: Clip, folder: str, turn: |u64| -> bool) -> str
     let dir = std.r#test.TempDir.new_in(folder, ".trim")?
     defer dir.close_quiet()
     let part = std.path.join(dir.path(), std.path.file_name(path) ?? "trim")
-    let encoder = available_h264_encoder()
+    let encoder = if cached_encoder.is_empty() { available_h264_encoder() } else { cached_encoder.clone() }
     let child = std.sys.spawn_stdin(std.sys.argv_command(trim_command(std.os.target(), clip, encoder, part)))?
     let is_stopped = run_beside(100, turn) { is_reading(mut child) }
     if is_stopped {
