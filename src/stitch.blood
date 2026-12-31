@@ -41,6 +41,7 @@ priv struct Rows {
     weights: Vec<u32>
 }
 
+@overflow(wrap)
 priv fn Rows.new(img: image.Image) -> Rows {
     let (w, h) = (img.w.to_u64(), img.h.to_u64())
     let used = w - std.num.min(w / 8, SCROLLBAR)
@@ -48,14 +49,18 @@ priv fn Rows.new(img: image.Image) -> Rows {
     let columns = [i * used / width * 4 for i in 0..width]
     let rows = Rows { width, samples: Vec.with_capacity(width * h), sums: Vec.with_capacity(h), weights: Vec.with_capacity(h) }
     let source = img.pixels.view_of()
+    // As long as `SAMPLES`.
+    let line: [u8; 256] = [0; 256]
     for y in 0..h {
         let row = source[y * w * 4..(y + 1) * w * 4]
         let sum: u32 = 0
-        for x in columns {
-            let light = (row[x].to_u32() + row[x + 1].to_u32() * 2 + row[x + 2].to_u32()) / 4
-            rows.samples.push(light.to_u8())
+        for i in 0..std.num.min(columns.len(), SAMPLES) {
+            let pixel = row[columns[i]..][..3]
+            let light = (pixel[0].to_u32() + pixel[1].to_u32() * 2 + pixel[2].to_u32()) / 4
+            line[i] = light.to_u8()
             sum += light
         }
+        rows.samples.push_bytes(line[..width])
         rows.sums.push(sum)
         rows.weights.push(if y > 0 && !rows.is_same(y, rows, y - 1) { 2 } else { 1 })
     }
@@ -64,38 +69,73 @@ priv fn Rows.new(img: image.Image) -> Rows {
 
 /// Whether row `y` looks like row `other_y` of `other`.
 priv fn Rows.is_same(rows: Rows, y: u64, other: Rows, other_y: u64) -> bool {
-    let width = rows.width
-    if difference(rows.sums[y], other.sums[other_y]).to_u64() > width { return false }
-    let a = rows.samples.view_of()[y * width..(y + 1) * width]
-    let b = other.samples.view_of()[other_y * width..(other_y + 1) * width]
-    let total: u32 = 0
-    for i in 0..width { total += difference(a[i].to_u32(), b[i].to_u32()) }
-    total.to_u64() <= width
+    difference(rows.sums[y], other.sums[other_y]).to_u64() <= rows.width && is_close(rows.row(y), other.row(other_y))
 }
 
 @inline
+@overflow(wrap)
+priv fn Rows.row(rows: Rows, y: u64) -> [u8] { rows.samples.view_of()[y * rows.width..][..rows.width] }
+
+/// Whether two rows of samples differ by less than one level on average.
+@overflow(wrap)
+priv fn is_close(a: [u8], other: [u8]) -> bool {
+    let b = other[..a.len()]
+    let limit = a.len().to_u32()
+    let total: u32 = 0
+    let at: u64 = 0
+    while a.len() - at >= 16 {
+        let (x, y) = (std.simd.u8x16.load_slice(a, at), std.simd.u8x16.load_slice(b, at))
+        let gap = std.simd.u8x16.wrapping_sub(std.simd.u8x16.max(x, y), std.simd.u8x16.min(x, y))
+        total += std.simd.u32x4.reduce_add(std.simd.u8x16.udot(std.simd.u32x4.splat(0), gap, std.simd.u8x16.splat(1)))
+        if total > limit { return false }
+        at += 16
+    }
+    for i in at..a.len() { total += difference(a[i].to_u32(), b[i].to_u32()) }
+    total <= limit
+}
+
+@inline
+@overflow(wrap)
 priv fn difference(a: u32, b: u32) -> u32 { if a > b { a - b } else { b - a } }
 
 /// How well `now` shows `last` scrolled by `delta`, between the sticky `header` and the `end` of the scrolling part:
 /// one point for each row that matches and differs from the one above it, less one for each row that does not match.
-priv fn score(last: Rows, now: Rows, header: u64, end: u64, delta: u64) -> i64 {
-    let points: u64 = 0
-    for y in header..end - delta {
-        if now.is_same(y, last, y + delta) { points += now.weights[y].to_u64() }
+/// `limit` is what `score_limit` gives. The result is only exact when it is more than `least`.
+@overflow(wrap)
+priv fn score(last: Rows, now: Rows, header: u64, end: u64, delta: u64, limit: i64, least: i64) -> i64 {
+    let a = last.sums.view_of()[header + delta..end]
+    let b = now.sums.view_of()[header..][..a.len()]
+    let weights = now.weights.view_of()[header..][..a.len()]
+    let tolerance = now.width.to_u32()
+    let points = limit
+    for i in 0..a.len() {
+        // The limit has no points for rows with other sums.
+        if difference(a[i], b[i]) > tolerance || is_close(now.row(header + i), last.row(header + delta + i)) { continue }
+        points -= weights[i].to_i64()
+        if points <= least { break }
     }
-    points.to_i64() - (end - delta - header).to_i64()
+    points
 }
 
 /// The most that `score` can be, from only the sums of the rows.
+@overflow(wrap)
 priv fn score_limit(last: Rows, now: Rows, header: u64, end: u64, delta: u64) -> i64 {
-    let rows = end - delta - header
     let a = last.sums.view_of()[header + delta..end]
-    let b = now.sums.view_of()[header..end - delta]
-    let weights = now.weights.view_of()[header..end - delta]
+    let b = now.sums.view_of()[header..][..a.len()]
+    let weights = now.weights.view_of()[header..][..a.len()]
     let tolerance = now.width.to_u32()
-    let points: u32 = 0
-    for i in 0..rows { points += if difference(a[i], b[i]) <= tolerance { weights[i] } else { 0 } }
-    points.to_i64() - rows.to_i64()
+    let lanes = std.simd.u32x8.splat(0)
+    let at: u64 = 0
+    while a.len() - at >= 8 {
+        let (x, y) = (std.simd.u32x8.load_slice(a, at), std.simd.u32x8.load_slice(b, at))
+        let gap = std.simd.u32x8.wrapping_sub(std.simd.u32x8.max(x, y), std.simd.u32x8.min(x, y))
+        let worth = std.simd.u32x8.select(gap <= tolerance, std.simd.u32x8.load_slice(weights, at), std.simd.u32x8.splat(0))
+        lanes = std.simd.u32x8.wrapping_add(lanes, worth)
+        at += 8
+    }
+    let points = std.simd.u32x8.reduce_add(lanes)
+    for i in at..a.len() { points += if difference(a[i], b[i]) <= tolerance { weights[i] } else { 0 } }
+    points.to_i64() - a.len().to_i64()
 }
 
 /// How far the part between the sticky `header` and `end` scrolled, or none when no distance is clearly the best.
@@ -112,7 +152,7 @@ priv fn find_delta(last: Rows, now: Rows, header: u64, end: u64) -> Option<u64> 
     for (limit, delta) in distances {
         // Nothing after this can be the best, or come close to it. A second distance that is close is a repeating pattern.
         if limit <= best && (limit * 4 <= best * 3 || second * 4 > best * 3) { break }
-        let points = score(last, now, header, end, delta)
+        let points = score(last, now, header, end, delta, limit, second)
         if points > best {
             if found > 0 { second = best }
             best = points
@@ -123,8 +163,8 @@ priv fn find_delta(last: Rows, now: Rows, header: u64, end: u64) -> Option<u64> 
 }
 
 /// Starts with the first frame, at the top of the page.
-pub fn Stitcher.new(first: image.Image) -> Stitcher {
-    Stitcher { frame_height: first.h.to_u64(), last: Rows.new(first), image: first.clone() }
+pub fn Stitcher.new(move first: image.Image) -> Stitcher {
+    Stitcher { frame_height: first.h.to_u64(), last: Rows.new(first), image: move first }
 }
 
 /// Adds what `frame` shows below the last frame. Only `Added` changes the result.

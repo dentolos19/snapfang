@@ -59,7 +59,7 @@ fn Scroll.label(scroll: Scroll) -> str {
 fn scroll_page(
     mut s: State, first: image.Image, turn: |mut State| -> bool, look: |mut State| -> Option<image.Image>, push: || -> bool,
 ) -> Option<image.Image> needs { std.sys.Clock } {
-    let stitcher = Stitcher.new(first)
+    let stitcher = Stitcher.new(first.clone())
     let timer = std.time.Timer.start()
     while s.scroll is .Some(_) {
         if !turn(mut s) { return .None }

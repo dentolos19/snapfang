@@ -4,116 +4,118 @@ namespace snapfang
 @derive(Copy, Eq)
 enum Icon { Region, Screen, Record, RecordRegion, Scroll, Stop, Play, Pause, Undo, Select, Arrow, Box, Pen, Text, Redact, Crop, Delete, Settings, Lock, Minimize, Maximize, Restore, Close }
 
-/// One line through `points`, on a grid of 16 by 16. A single point is a dot.
-struct IconLine {
-    points: Vec<(f32, f32)>
-    width: f32 = 1.6
-    is_round: bool = true
+@derive(Copy)
+struct IconPen { scale: f32, ink: ui.Color }
+
+/// Draws one line through `points`, on a grid of 16 by 16. A single point is a dot.
+fn trace(mut c: ui.canvas.Ctx, pen: IconPen, points: [(f32, f32)], width: f32 = 1.6, caps: u32 = ui.CAP_ROUND) {
+    let stroke = ui.canvas.StrokeStyle { width: width * pen.scale, ink: pen.ink, caps }
+    let from = points[0]
+    for to in if points.len() > 1 { points[1..] } else { points } {
+        c.line(ui.canvas.Pt.new(from.0 * pen.scale, from.1 * pen.scale), ui.canvas.Pt.new(to.0 * pen.scale, to.1 * pen.scale), stroke)
+        from = to
+    }
 }
 
-fn frame_lines(arm: f32) -> Vec<IconLine> {
+/// The upper corners of a viewfinder, with sides as long as `arm`.
+fn trace_top(mut c: ui.canvas.Ctx, pen: IconPen, arm: f32) {
     let (near, far) = (2.0f32, 14.0f32)
-    [
-        IconLine { points: [(near, near + arm), (near, near), (near + arm, near)] },
-        IconLine { points: [(far - arm, near), (far, near), (far, near + arm)] },
-        IconLine { points: [(far, far - arm), (far, far), (far - arm, far)] },
-        IconLine { points: [(near + arm, far), (near, far), (near, far - arm)] },
-    ]
+    trace(mut c, pen, [(near, near + arm), (near, near), (near + arm, near)])
+    trace(mut c, pen, [(far - arm, near), (far, near), (far, near + arm)])
 }
 
-fn Icon.lines(icon: Icon) -> Vec<IconLine> {
+/// The lower corners of a viewfinder.
+fn trace_bottom(mut c: ui.canvas.Ctx, pen: IconPen, arm: f32) {
+    let (near, far) = (2.0f32, 14.0f32)
+    trace(mut c, pen, [(far, far - arm), (far, far), (far - arm, far)])
+    trace(mut c, pen, [(near + arm, far), (near, far), (near, far - arm)])
+}
+
+/// Draws `icon` without using the heap, because every frame draws many of them.
+fn trace_icon(mut c: ui.canvas.Ctx, icon: Icon, side: f32, ink: u32) {
+    let pen = IconPen { scale: side / 16.0, ink: rgb(ink) }
     match icon {
-        .Region => frame_lines(3.5)
-        .Screen => [
-            IconLine { points: [(2.0, 3.0), (14.0, 3.0), (14.0, 11.0), (2.0, 11.0), (2.0, 3.0)] },
-            IconLine { points: [(5.5, 14.0), (10.5, 14.0)] },
-        ]
-        .Record => [IconLine { points: [(8.0, 8.0)], width: 9.0 }]
+        .Region => {
+            trace_top(mut c, pen, 3.5)
+            trace_bottom(mut c, pen, 3.5)
+        }
+        .Screen => {
+            trace(mut c, pen, [(2.0, 3.0), (14.0, 3.0), (14.0, 11.0), (2.0, 11.0), (2.0, 3.0)])
+            trace(mut c, pen, [(5.5, 14.0), (10.5, 14.0)])
+        }
+        .Record => trace(mut c, pen, [(8.0, 8.0)], 9.0)
         .RecordRegion => {
-            let lines = frame_lines(3.0)
-            lines.push(IconLine { points: [(8.0, 8.0)], width: 5.0 })
-            move lines
+            trace_top(mut c, pen, 3.0)
+            trace_bottom(mut c, pen, 3.0)
+            trace(mut c, pen, [(8.0, 8.0)], 5.0)
         }
         // The top of the viewfinder, with the page going on below it.
         .Scroll => {
-            let lines = frame_lines(3.5)
-            lines.truncate(2)
-            lines.push(IconLine { points: [(8.0, 5.5), (8.0, 14.0)] })
-            lines.push(IconLine { points: [(4.5, 10.5), (8.0, 14.0), (11.5, 10.5)] })
-            move lines
+            trace_top(mut c, pen, 3.5)
+            trace(mut c, pen, [(8.0, 5.5), (8.0, 14.0)])
+            trace(mut c, pen, [(4.5, 10.5), (8.0, 14.0), (11.5, 10.5)])
         }
-        .Stop => [IconLine { points: [(3.5, 8.0), (12.5, 8.0)], width: 9.0, is_round: false }]
-        .Play => [
-            IconLine { points: [(4.5, 3.5), (12.5, 8.0), (4.5, 12.5), (4.5, 3.5)], width: 2.0 },
-            IconLine { points: [(6.5, 6.5), (9.0, 8.0), (6.5, 9.5), (6.5, 6.5)], width: 2.5 },
-        ]
-        .Pause => [
-            IconLine { points: [(5.0, 3.5), (5.0, 12.5)], width: 2.8 },
-            IconLine { points: [(11.0, 3.5), (11.0, 12.5)], width: 2.8 },
-        ]
-        .Undo => [
-            IconLine { points: [
+        .Stop => trace(mut c, pen, [(3.5, 8.0), (12.5, 8.0)], 9.0, 0)
+        .Play => {
+            trace(mut c, pen, [(4.5, 3.5), (12.5, 8.0), (4.5, 12.5), (4.5, 3.5)], 2.0)
+            trace(mut c, pen, [(6.5, 6.5), (9.0, 8.0), (6.5, 9.5), (6.5, 6.5)], 2.5)
+        }
+        .Pause => {
+            trace(mut c, pen, [(5.0, 3.5), (5.0, 12.5)], 2.8)
+            trace(mut c, pen, [(11.0, 3.5), (11.0, 12.5)], 2.8)
+        }
+        .Undo => {
+            trace(mut c, pen, [
                 (4.0, 6.5), (10.0, 6.5), (11.75, 6.97), (13.03, 8.25), (13.5, 10.0),
                 (13.03, 11.75), (11.75, 13.03), (10.0, 13.5), (7.5, 13.5),
-            ] },
-            IconLine { points: [(6.5, 4.0), (4.0, 6.5), (6.5, 9.0)] },
-        ]
-        .Delete => [
-            IconLine { points: [(2.5, 4.5), (13.5, 4.5)] },
-            IconLine { points: [(6.0, 4.0), (6.0, 2.3), (10.0, 2.3), (10.0, 4.0)] },
-            IconLine { points: [(4.0, 4.5), (4.7, 13.7), (11.3, 13.7), (12.0, 4.5)] },
-        ]
-        .Settings => [
-            IconLine { points: [(2.0, 5.0), (14.0, 5.0)] },
-            IconLine { points: [(10.5, 5.0)], width: 5.0 },
-            IconLine { points: [(2.0, 11.0), (14.0, 11.0)] },
-            IconLine { points: [(5.5, 11.0)], width: 5.0 },
-        ]
-        .Lock => [
-            IconLine { points: [(3.5, 7.5), (12.5, 7.5), (12.5, 13.5), (3.5, 13.5), (3.5, 7.5)] },
-            IconLine { points: [(5.5, 7.0), (5.5, 4.5), (6.5, 2.8), (8.0, 2.3), (9.5, 2.8), (10.5, 4.5), (10.5, 7.0)] },
-        ]
-        .Minimize => [IconLine { points: [(3.5, 11.5), (12.5, 11.5)] }]
-        .Maximize => [IconLine { points: [(3.5, 3.5), (12.5, 3.5), (12.5, 12.5), (3.5, 12.5), (3.5, 3.5)] }]
-        .Restore => [
-            IconLine { points: [(3.0, 5.5), (10.5, 5.5), (10.5, 13.0), (3.0, 13.0), (3.0, 5.5)] },
-            IconLine { points: [(5.5, 3.0), (13.0, 3.0), (13.0, 10.5)] },
-        ]
-        .Close => [
-            IconLine { points: [(4.0, 4.0), (12.0, 12.0)] },
-            IconLine { points: [(12.0, 4.0), (4.0, 12.0)] },
-        ]
-        .Select => [IconLine { points: [(3.0, 2.5), (13.0, 7.0), (8.5, 8.5), (6.5, 13.0), (3.0, 2.5)] }]
-        .Arrow => [
-            IconLine { points: [(3.5, 12.5), (12.5, 3.5)] },
-            IconLine { points: [(7.0, 3.5), (12.5, 3.5), (12.5, 9.0)] },
-        ]
-        .Box => [IconLine { points: [(2.5, 3.5), (13.5, 3.5), (13.5, 12.5), (2.5, 12.5), (2.5, 3.5)] }]
-        .Pen => [IconLine { points: [(2.5, 13.5), (4.1, 12.95), (5.1, 12.2), (6.9, 9.5), (8.9, 6.5), (10.4, 5.1), (12.5, 4.0)] }]
-        .Text => [
-            IconLine { points: [(3.5, 4.0), (12.5, 4.0)] },
-            IconLine { points: [(8.0, 4.0), (8.0, 12.5)] },
-        ]
-        .Redact => [IconLine { points: [(2.0, 8.0), (14.0, 8.0)], width: 7.0, is_round: false }]
-        .Crop => [
-            IconLine { points: [(5.0, 2.0), (5.0, 11.0), (14.0, 11.0)] },
-            IconLine { points: [(2.0, 5.0), (11.0, 5.0), (11.0, 14.0)] },
-        ]
+            ])
+            trace(mut c, pen, [(6.5, 4.0), (4.0, 6.5), (6.5, 9.0)])
+        }
+        .Delete => {
+            trace(mut c, pen, [(2.5, 4.5), (13.5, 4.5)])
+            trace(mut c, pen, [(6.0, 4.0), (6.0, 2.3), (10.0, 2.3), (10.0, 4.0)])
+            trace(mut c, pen, [(4.0, 4.5), (4.7, 13.7), (11.3, 13.7), (12.0, 4.5)])
+        }
+        .Settings => {
+            trace(mut c, pen, [(2.0, 5.0), (14.0, 5.0)])
+            trace(mut c, pen, [(10.5, 5.0)], 5.0)
+            trace(mut c, pen, [(2.0, 11.0), (14.0, 11.0)])
+            trace(mut c, pen, [(5.5, 11.0)], 5.0)
+        }
+        .Lock => {
+            trace(mut c, pen, [(3.5, 7.5), (12.5, 7.5), (12.5, 13.5), (3.5, 13.5), (3.5, 7.5)])
+            trace(mut c, pen, [(5.5, 7.0), (5.5, 4.5), (6.5, 2.8), (8.0, 2.3), (9.5, 2.8), (10.5, 4.5), (10.5, 7.0)])
+        }
+        .Minimize => trace(mut c, pen, [(3.5, 11.5), (12.5, 11.5)])
+        .Maximize => trace(mut c, pen, [(3.5, 3.5), (12.5, 3.5), (12.5, 12.5), (3.5, 12.5), (3.5, 3.5)])
+        .Restore => {
+            trace(mut c, pen, [(3.0, 5.5), (10.5, 5.5), (10.5, 13.0), (3.0, 13.0), (3.0, 5.5)])
+            trace(mut c, pen, [(5.5, 3.0), (13.0, 3.0), (13.0, 10.5)])
+        }
+        .Close => {
+            trace(mut c, pen, [(4.0, 4.0), (12.0, 12.0)])
+            trace(mut c, pen, [(12.0, 4.0), (4.0, 12.0)])
+        }
+        .Select => trace(mut c, pen, [(3.0, 2.5), (13.0, 7.0), (8.5, 8.5), (6.5, 13.0), (3.0, 2.5)])
+        .Arrow => {
+            trace(mut c, pen, [(3.5, 12.5), (12.5, 3.5)])
+            trace(mut c, pen, [(7.0, 3.5), (12.5, 3.5), (12.5, 9.0)])
+        }
+        .Box => trace(mut c, pen, [(2.5, 3.5), (13.5, 3.5), (13.5, 12.5), (2.5, 12.5), (2.5, 3.5)])
+        .Pen => trace(mut c, pen, [(2.5, 13.5), (4.1, 12.95), (5.1, 12.2), (6.9, 9.5), (8.9, 6.5), (10.4, 5.1), (12.5, 4.0)])
+        .Text => {
+            trace(mut c, pen, [(3.5, 4.0), (12.5, 4.0)])
+            trace(mut c, pen, [(8.0, 4.0), (8.0, 12.5)])
+        }
+        .Redact => trace(mut c, pen, [(2.0, 8.0), (14.0, 8.0)], 7.0, 0)
+        .Crop => {
+            trace(mut c, pen, [(5.0, 2.0), (5.0, 11.0), (14.0, 11.0)])
+            trace(mut c, pen, [(2.0, 5.0), (11.0, 5.0), (11.0, 14.0)])
+        }
     }
 }
 
 fn draw_icon<Msg>(mut v: ui.View<Msg>, icon: Icon, side: f32, ink: u32) {
-    let scale = side / 16.0
-    v.canvas("icon", ui.Size { w: side, h: side }) { mut c, _ =>
-        for line in icon.lines() {
-            let caps = if line.is_round { ui.CAP_ROUND } else { 0u32 }
-            let stroke = ui.canvas.StrokeStyle { width: line.width * scale, ink: rgb(ink), caps }
-            let last = line.points.len() - 1
-            for i in 0..std.num.max(last, 1) {
-                let (from, to) = (line.points[i], line.points[std.num.min(i + 1, last)])
-                c.line(ui.canvas.Pt.new(from.0 * scale, from.1 * scale), ui.canvas.Pt.new(to.0 * scale, to.1 * scale), stroke)
-            }
-        }
-    }
+    v.canvas("icon", ui.Size { w: side, h: side }) { mut c, _ => trace_icon(mut c, icon, side, ink) }
     v.decorative()
 }

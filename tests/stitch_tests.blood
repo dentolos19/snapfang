@@ -181,3 +181,103 @@ test "a full Retina frame is added quickly" {
     // It takes a few milliseconds in a release build. Tests are not optimized, and build machines are slow.
     assert took < 1000
 }
+
+test "rows are the same up to one level on average, at every width" {
+    // The samples of these fill no vector, one and a part of one, and all of them.
+    for w in [8u64, 21u64, 300u64] {
+        // Darker and lighter pixels cancel out in the sum of a row.
+        for (change, is_same) in [(1u64, true), (3u64, false)] {
+            let shown = plain(w, 40, 100u8)
+            for i in 0..w * 40 * 4 { shown.pixels[i] = (if i / 4 % w % 2 == 0 { 100 + change } else { 100 - change }).to_u8() }
+            let st = Stitcher.new(plain(w, 40, 100u8))
+            let step = st.append(shown)
+            assert if is_same { step is .Duplicate } else { step is .Mismatch }
+        }
+    }
+    // Only the samples after the last full vector differ.
+    let shown = plain(21, 40, 100u8)
+    for y in 0..40 { for c in 0..3 {
+        shown.pixels[(y * 21 + 16) * 4 + c] = 130u8
+        shown.pixels[(y * 21 + 17) * 4 + c] = 70u8
+    } }
+    let st = Stitcher.new(plain(21, 40, 100u8))
+    assert st.append(shown) is .Mismatch
+}
+
+fn stroke(tool: Tool, points: Vec<(f32, f32)>) -> Mark {
+    Mark { tool, points: [ui.canvas.Pt.new(x, y) for (x, y) in points], color: color_at(0), width: 4.0 }
+}
+
+/// What a click finds, with a reach of 5.
+fn hit(marks: [Mark], x: f32, y: f32) -> Option<u64> {
+    let extents = [if m.tool is .Arrow | .Pen { m.bounds().inset(-m.width / 2.0) } else { m.bounds() } for m in marks]
+    mark_at(marks, extents.view_of(), ui.canvas.Pt.new(x, y), 5.0)
+}
+
+test "a click finds a line along all of its parts, and not the empty space in the box around it" {
+    let corner = stroke(.Pen, [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0)])
+    let slope = stroke(.Arrow, [(0.0, 0.0), (100.0, 100.0)])
+    for (x, y, is_hit) in [
+        // The line is 4 wide, so that it can be hit from 7 away.
+        (50.0f32, 6.9f32, true), (50.0, 7.1, false), (93.1, 50.0, true), (92.9, 50.0, false), (0.0, -6.9, true),
+        // Inside of the box, and outside of it.
+        (30.0, 70.0, false), (50.0, -7.5, false), (120.0, 50.0, false),
+    ] { assert hit([corner.clone()], x, y) is .Some(_) == is_hit }
+    for (x, y, is_hit) in [(50.0f32, 50.0f32, true), (54.0, 46.0, true), (56.0, 44.0, false), (90.0, 10.0, false), (104.0, 104.0, true)] {
+        assert hit([slope.clone()], x, y) is .Some(_) == is_hit
+    }
+    assert hit([], 0.0, 0.0) is .None
+}
+
+test "the border of a box beats what is older, and the inside of it beats nothing" {
+    let outer = stroke(.Box, [(0.0, 0.0), (200.0, 200.0)])
+    let line = stroke(.Arrow, [(50.0, 100.0), (150.0, 100.0)])
+    let inner = stroke(.Box, [(20.0, 20.0), (180.0, 180.0)])
+    let marks = [move outer, move line, move inner]
+    for (x, y, found) in [
+        (20.0f32, 100.0f32, Option<u64>.Some(2)), (2.0, 100.0, .Some(0)), (100.0, 102.0, .Some(1)),
+        // The newest of the two boxes around it.
+        (100.0, 60.0, .Some(2)), (300.0, 100.0, .None),
+    ] { assert hit(marks, x, y) == found }
+}
+
+const ICONS: [Icon; 23] = [
+    .Region, .Screen, .Record, .RecordRegion, .Scroll, .Stop, .Play, .Pause, .Undo, .Select, .Arrow, .Box,
+    .Pen, .Text, .Redact, .Crop, .Delete, .Settings, .Lock, .Minimize, .Maximize, .Restore, .Close,
+]
+
+test "an icon is drawn without the heap" {
+    let c = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 16.0, 16.0), 0)
+    let before = std.perf.heap_allocs()
+    for icon in ICONS {
+        let count = c.len()
+        trace_icon(mut c, icon, 16.0, INK)
+        assert c.len() > count
+    }
+    assert std.perf.heap_allocs() == before && c.dropped() == 0
+}
+
+fn draw_shapes(_: (), mut v: ui.View<()>) {
+    v.stack("dot", ui.Box.fill()) { mut v => draw_icon(mut v, .Record, 64.0, INK) }
+    v.stack("square", ui.Box.fill()) { mut v => place(mut v, 64.0, 0.0) { mut v => draw_icon(mut v, .Stop, 64.0, INK) } }
+}
+
+test "an icon has the width and the ends of its lines" {
+    provide { ui.WindowHost } {
+        let window = ui.Window.open(128.0, 64.0, "", .Dark, ui.SurfaceMode.Headless { scale: .Scale1x })
+        let scene = ui.Scene.new<()>(128.0, 64.0)
+        let kind = scene.step_host_with((), mut window, draw_shapes)
+        let _ = window.present_offscreen(mut scene, kind, false)
+        let pixels: Vec<u8> = Vec.filled(128 * 64 * 4, 0u8)
+        {
+            let into = pixels.slice_mut(0, 128 * 64 * 4)
+            assert window.read_pixels(mut into) == 128 * 64 * 4
+        }
+        // Both are 36 wide around the middle. Only the square one fills its corners.
+        for (x, y, is_drawn) in [
+            (32u64, 32u64, true), (32, 16, true), (32, 11, false), (17, 17, false),
+            (96, 32, true), (96, 16, true), (96, 11, false), (81, 17, true), (110, 46, true), (75, 32, false),
+        ] { assert (pixels[(y * 128 + x) * 4] != pixels[0]) == is_drawn }
+        window.close()
+    }
+}

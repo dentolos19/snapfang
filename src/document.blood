@@ -59,38 +59,42 @@ pub fn Mark.is_visible(m: Mark) -> bool {
     }
 }
 
-fn distance(p: ui.canvas.Pt, a: ui.canvas.Pt, b: ui.canvas.Pt) -> f32 {
+/// The square of how far `p` is from the line between `a` and `b`.
+fn distance_sq(p: ui.canvas.Pt, a: ui.canvas.Pt, b: ui.canvas.Pt) -> f32 {
     let (dx, dy) = (b.x - a.x, b.y - a.y)
     let along = (((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy).max(0.001)).max(0.0).min(1.0)
     let (ex, ey) = (p.x - a.x - dx * along, p.y - a.y - dy * along)
-    (ex * ex + ey * ey).sqrt()
+    ex * ex + ey * ey
 }
 
 /// The newest mark within `reach` of `at`. `extents` is what each mark covers.
 /// The inside of a box counts only when nothing else is there.
+@overflow(wrap)
 pub fn mark_at(marks: [Mark], extents: [ui.Rect], at: ui.canvas.Pt, reach: f32) -> Option<u64> {
-    for is_inside in [false, true] {
-        for n in 0..marks.len() {
-            let i = marks.len() - 1 - n
-            let m = marks[i]
-            let near = extents[i].inset(-reach).contains(at.x, at.y)
-            let is_hit = match m.tool {
-                .Arrow | .Pen => {
-                    let last = m.points.len() - 1
-                    let is_close = false
-                    for p in 0..std.num.max(last, 1) {
-                        if distance(at, m.points[p], m.points[std.num.min(p + 1, last)]) <= m.width / 2.0 + reach { is_close = true }
-                    }
-                    is_close
+    let areas = extents[..marks.len()]
+    let inside: Option<u64> = .None
+    for n in 0..marks.len() {
+        let i = marks.len() - 1 - n
+        let m = marks[i]
+        let limit = if m.tool is .Arrow | .Pen { m.width / 2.0 + reach } else { reach }
+        if !areas[i].inset(-limit).contains(at.x, at.y) { continue }
+        match m.tool {
+            .Arrow | .Pen => {
+                let from = m.points[0]
+                for to in m.points {
+                    if distance_sq(at, from, to) <= limit * limit { return .Some(i) }
+                    from = to
                 }
-                .Box => near && (is_inside || !extents[i].inset(m.width + reach).contains(at.x, at.y))
-                .Text | .Redact => near
-                .Crop | .Select => false
             }
-            if is_hit { return .Some(i) }
+            .Box => {
+                if !areas[i].inset(m.width + reach).contains(at.x, at.y) { return .Some(i) }
+                if inside is .None { inside = .Some(i) }
+            }
+            .Text | .Redact => return .Some(i)
+            .Crop | .Select => {}
         }
     }
-    .None
+    inside
 }
 
 /// Lines stay readable on both a small region and a full 5K screen.
@@ -100,6 +104,7 @@ pub fn line_width(img: image.Image) -> f32 {
 }
 
 /// The pixels of `img` inside `area`, or none when the area is empty.
+@overflow(wrap)
 pub fn crop(img: image.Image, area: ui.Rect) -> Option<image.Image> {
     let x0 = area.x.max(0.0).round().to_u64()
     let y0 = area.y.max(0.0).round().to_u64()
