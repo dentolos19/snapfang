@@ -1,5 +1,5 @@
 // The system tray, the one running Snapfang that owns it, screenshots, and the Trash. Blood has none of them.
-// src/tray.blood declares these functions and decides what the codes mean.
+// src/platform/tray.blood declares these functions and decides what the codes mean.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
