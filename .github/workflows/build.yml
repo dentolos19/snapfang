@@ -43,7 +43,7 @@ jobs:
             version=$(sed -n 's/^ *version: "\(.*\)"$/\1/p' package.blood)
             tag="release/v${version:?package.blood has no version}"
             if [ "$(gh release view "$tag" --json isDraft --jq .isDraft)" = false ]; then
-              echo "::error::$tag is already published. Raise the version in package.blood and macos/Info.plist first."
+              echo "::error::$tag is already published. Raise the version in package.blood and packaging/macos/Info.plist first."
               exit 1
             fi
           fi

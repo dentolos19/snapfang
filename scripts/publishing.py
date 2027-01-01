@@ -123,8 +123,8 @@ def bundle(app: Path, identity: str) -> None:
     """Puts the signed macOS app at the path `app`."""
     if identity != "-":
         create_certificate()
-    place("macos/Info.plist", app / "Contents/Info.plist")
-    place("macos/icon.icns", app / "Contents/Resources/icon.icns")
+    place("packaging/macos/Info.plist", app / "Contents/Info.plist")
+    place("packaging/macos/icon.icns", app / "Contents/Resources/icon.icns")
     place("snapfang", app / "Contents/MacOS/snapfang", 0o755)
     run("codesign", "--force", "--sign", identity, app)
 

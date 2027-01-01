@@ -18,7 +18,7 @@ macOS draws its window buttons over the bar, so the bar is 52 points high and it
 The corners of a viewfinder, with the top two drawn as fangs. The fangs are white, the bottom corners are orange, and the background is the color of the bars.
 
 - [`icon.svg`](icon.svg) is the source. Everything below is made from it, so change them together.
-- [`macos/icon.icns`](macos/icon.icns) holds the logo at 824 of 1024 pixels, the size macOS expects. [`banner.png`](docs/banner.png) uses it as it is.
+- [`packaging/macos/icon.icns`](packaging/macos/icon.icns) holds the logo at 824 of 1024 pixels, the size macOS expects. [`banner.png`](docs/banner.png) uses it as it is.
 - `logo_covers` in [`native/tray.h`](native/tray.h) repeats its shape for the tray.
 
 ## Region Picker
