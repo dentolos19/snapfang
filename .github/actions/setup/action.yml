@@ -1,8 +1,13 @@
 name: Setup Project
-description: Installs Blood, just, and what each system needs to build Snapfang.
+description: Installs Blood, uv, just, and what each system needs to build Snapfang.
 runs:
   using: composite
   steps:
+    - name: Setup uv
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        enable-cache: true
+
     - name: Setup Just
       uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
 

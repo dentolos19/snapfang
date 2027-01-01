@@ -1,4 +1,4 @@
-# Run through scripts/package_rpm.sh, which sets the variables. RPM finds the libraries in the binary by itself.
+# Run through scripts/publishing.py, which sets the variables. RPM finds the libraries in the binary by itself.
 %global debug_package %{nil}
 %global __os_install_post %{nil}
 

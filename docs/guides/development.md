@@ -30,11 +30,11 @@ Build the installers and the archive for the system you are on into `dist/`.
 just package
 ```
 
-Linux needs `dpkg-deb`, `rpmbuild`, `makepkg`, and `bsdtar`, which the [app build](../../.github/workflows/build.yml) installs on Ubuntu.
+It needs [uv](https://docs.astral.sh/uv). Linux also needs `dpkg-deb`, `rpmbuild`, `makepkg`, and `bsdtar`, which the [app build](../../.github/workflows/build.yml) installs on Ubuntu.
 
 ## Installation
 
-Build the app and install it for the current user. To update, quit Snapfang and run it again.
+Build the app and install it for the current user, which needs [uv](https://docs.astral.sh/uv). To update, quit Snapfang and run it again.
 
 ```sh
 just install
