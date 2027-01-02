@@ -4,7 +4,7 @@ environment := ""
 identity := "Snapfang"
 
 setup:
-    blood toolchain install 0.0.26
+    blood toolchain install 0.0.30
     blood pkg fetch
 
 [positional-arguments]

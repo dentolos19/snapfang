@@ -27,7 +27,7 @@ runs:
         echo "BLOOD_CC=clang-19" >> "$GITHUB_ENV"
 
     - name: Setup Blood
-      uses: anomalyco/blood/.github/actions/setup-blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d # v0.0.26
+      uses: anomalyco/blood/.github/actions/setup-blood@c28f09053cb2fdabfd3bd6ee6aa8222ad3614309 # v0.0.30
 
     - name: Install Dependencies
       shell: bash
